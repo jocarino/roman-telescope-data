@@ -38,6 +38,8 @@ jobs:
       statuses: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Verify automatic data PR
         if: github.event_name == 'workflow_dispatch'
@@ -108,12 +110,16 @@ jobs:
 
           echo "OK: ${tag} is published and planets.json is fetchable without a token."
 
+      # No GH_TOKEN below: the tests and their dependencies run in a job that can post the
+      # required status, so they get no token. The repo is public; fetch_data.py needs none.
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          version: "0.13.7"
+
       - name: Test the published catalogue
         if: github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -LsSf https://astral.sh/uv/install.sh | sh
           uv sync --frozen
           uv run python scripts/fetch_data.py
           uv run pytest -q
@@ -161,6 +167,30 @@ jobs:
             "${RUN_URL}")"
           printf '%s' "$text" | python3 scripts/send_telegram.py
 
+  # Code PRs need the suite too. A separate job so the required check above keeps its name and
+  # meaning; make "Test suite" required in branch protection to block merges on it.
+  tests:
+    name: Test suite
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        with:
+          version: "0.13.7"
+
+      - name: Fetch the pinned catalogue and run the tests
+        run: |
+          uv sync --frozen
+          uv run python scripts/fetch_data.py
+          uv run pytest -q
+
   merge:
     name: Merge tested catalogue data
     needs: fetchable
@@ -172,6 +202,8 @@ jobs:
       pull-requests: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Merge the tested data PR
         env:

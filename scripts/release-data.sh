@@ -29,13 +29,17 @@ MANIFEST=data/manifest.json
 echo "Writing $MANIFEST from the saved build inputs..."
 uv run python -m pipeline drift --emit-manifest "$MANIFEST" --planets "$DATA"
 
-# Validate the snapshot before modifying the artifact's release identity.
-python3 scripts/stamp_release_tag.py "$DATA" "$TAG"
+# Upload a stamped copy; stamp the real file only once the release exists, so a failed upload
+# never leaves it naming a release that does not exist.
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+python3 scripts/stamp_release_tag.py "$DATA" "$TAG" "$STAGE/planets.json"
 
-gh release create "$TAG" "$DATA" "$MANIFEST" \
+gh release create "$TAG" "$STAGE/planets.json" "$MANIFEST" \
   --title "Planet data $TAG" \
   --notes "planets.json: $N planets, schema v$SCHEMA, $SIZE MB. Built at commit \`$COMMIT\` from an Exoplanet Archive snapshot of $SNAPSHOT — \`pscomppars\` is a live table, so that timestamp, not the schema version, is what makes two releases comparable. The same values travel inside the file, under \`provenance\`. Consumed by the deploy build via scripts/fetch_data.py. manifest.json records the Archive fingerprint this was built from and is the drift probe's baseline."
 
+python3 scripts/stamp_release_tag.py "$DATA" "$TAG"
 echo "$TAG" > data/RELEASE
 echo
 echo "Release $TAG published ($N planets, $SIZE MB)."

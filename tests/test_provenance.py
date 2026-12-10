@@ -140,3 +140,40 @@ def test_stamping_a_file_with_no_provenance_refuses(tmp_path):
     old.write_text(json.dumps({"schema_version": 5, "planets": []}))
     with pytest.raises(SystemExit, match="no provenance header"):
         stamp(old, "data-20260805-1200")
+
+
+def test_stamp_to_a_staged_copy_leaves_the_original_untouched(tmp_path):
+    """release-data.sh uploads a stamped copy; the real file changes only after the release."""
+    from scripts.stamp_release_tag import stamp
+
+    src = tmp_path / "planets.json"
+    _write(tmp_path)
+    before = src.read_text()
+    staged = tmp_path / "stage" / "planets.json"
+    staged.parent.mkdir()
+    stamp(src, "data-20260805-1200", staged)
+    assert src.read_text() == before
+    assert json.loads(staged.read_text())["provenance"]["release_tag"] == "data-20260805-1200"
+    assert not list(tmp_path.rglob(".*.tmp"))
+
+
+@pytest.mark.parametrize("local_tag,fetched", [
+    ("data-old", True), ("data-pinned", False), (None, False),
+])
+def test_fetch_data_replaces_only_a_stale_published_copy(tmp_path, monkeypatch, local_tag, fetched):
+    """A copy of an older release is refreshed; the pinned one and local builds are kept."""
+    from scripts import fetch_data
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data/RELEASE").write_text("data-pinned\n")
+    local = json.dumps({"provenance": {"release_tag": local_tag}, "planets": []})
+    (tmp_path / "data/planets.json").write_text(local)
+    calls = []
+    monkeypatch.setattr(fetch_data, "_get", lambda url, *a: calls.append(url) or b"new")
+    fetch_data.main()
+    assert bool(calls) is fetched
+    assert (tmp_path / "data/planets.json").read_text() == ("new" if fetched else local)
+    if fetched:
+        assert calls[0].endswith("/data-pinned/planets.json")
