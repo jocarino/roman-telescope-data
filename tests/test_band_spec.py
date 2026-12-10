@@ -69,6 +69,8 @@ _FORBIDDEN = (
     re.compile(r"cgi-835|cgi-660"),
     re.compile(r"Roman'?s four (coronagraph )?(bands|filters)", re.I),
     re.compile(r"(four|4) (band )?samples", re.I),
+    # "through just four filters", "only four bands", "just <strong>four</strong> bandpasses"
+    re.compile(r"\b(just|only)\s+(<strong>)?four\b", re.I),
 )
 
 

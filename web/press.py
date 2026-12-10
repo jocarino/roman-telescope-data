@@ -43,6 +43,7 @@ from pipeline.config import ROMAN_CGI
 from pipeline.models import PlanetRecord
 from pipeline.palette.derive import derive_palette_from_hex
 from pipeline.rights import RIGHTS
+from web.meta import _FAMILY_PHRASE
 from web.og import (
     ACCENT,
     BG,
@@ -332,10 +333,9 @@ def write_press_assets(
     # Name the two colours in words, so the caption and the alt text state the finding
     # rather than asserting "see the difference". "near-white"/"near-black" instead of the
     # gallery's bucket labels, which claim a hue those buckets haven't got.
-    words = {"white": "near-white", "dark": "near-black"}
     fam_true = colour_family(tuple(exemplar.true_colour.srgb))
     fam_roman = colour_family(tuple(exemplar.instrument_views[0].colour.srgb))
-    fam_true, fam_roman = words.get(fam_true, fam_true), words.get(fam_roman, fam_roman)
+    fam_true, fam_roman = (_FAMILY_PHRASE.get(f, f) for f in (fam_true, fam_roman))
     shift = (
         f"The {n_bands} bands see it {fam_roman} instead of {fam_true}: this is a colour "
         "the filter set does not keep."

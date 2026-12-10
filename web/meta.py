@@ -29,6 +29,7 @@ from pipeline.rights import RIGHTS
 SITE_NAME = "Exoplanet Palette"
 TAGLINE = "The colour scheme of every known exoplanet, derived from physics."
 
+# Distance is stored in parsecs but shown in light-years everywhere (friendlier to non-astronomers).
 _LY_PER_PC = 3.26156
 
 # Colour families as they read in a sentence. The bucket names are filter chips; two of them
@@ -252,7 +253,7 @@ def static_pages(n_planets: int) -> list[PageMeta]:
         PageMeta(
             title=f"Colour census · {SITE_NAME}",
             description=(
-                f"What colour is the galaxy? The whole modelled catalogue of {n} planets as "
+                f"What colour is the galaxy? The whole modelled catalogue of {n} exoplanets as "
                 "one dataset — which colours are common, which are rare, and why."
             ),
             path="/census",
@@ -320,9 +321,14 @@ def static_pages(n_planets: int) -> list[PageMeta]:
 
 
 def tour_meta(tour_id: str, title: str, blurb: str, n_stops: int) -> PageMeta:
+    # The fixed sentence goes first: every tour intro runs past 300 characters, and a cut at
+    # the end used to drop it and leave the intro broken off mid-word.
+    desc = f"A guided tour of {n_stops} planets, ordered and explained. {blurb}"
+    if len(desc) > 300:
+        desc = desc[:299].rsplit(" ", 1)[0] + "…"
     return PageMeta(
         title=f"{title} · Guided tour · {SITE_NAME}",
-        description=f"{blurb} A guided tour of {n_stops} planets, ordered and explained."[:300],
+        description=desc,
         path=f"/tours/{tour_id}",
         priority="0.6",
     )

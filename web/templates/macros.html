@@ -94,12 +94,6 @@
   aria-expanded="false" aria-label="What does this mean?">i</button>
 {%- endmacro %}
 
-{% macro palette_strip(palette) -%}
-  <span class="palette-strip">
-    {%- for s in palette %}<span style="background: {{ s.hex }}"></span>{% endfor -%}
-  </span>
-{%- endmacro %}
-
 {% macro palette_full(palette) -%}
   <div class="palette">
     {%- for s in palette %}
@@ -196,7 +190,7 @@
         <button class="obs-thumb" @click="obsZoom = true" title="Click to enlarge the real image"
           aria-label="Enlarge the real telescope image">
           <img class="detail-hero" :src="curObs().file"
-            :alt="'{{ rec.name }}: real ' + curObs().band + ' image'"
+            :alt="{{ (rec.name ~ ': real ')|tojson|forceescape }} + curObs().band + ' image'"
             width="256" height="256" loading="lazy">
           <span class="obs-zoom-cue">⤢ enlarge</span>
         </button>
@@ -285,7 +279,7 @@
     @click="obsZoom = false" @keydown.escape.window="obsZoom = false">
     <figure class="obs-lightbox-inner" @click.stop>
       <button class="obs-close" @click="obsZoom = false" aria-label="Close">×</button>
-      <img :src="curObs().file" :alt="'{{ rec.name }}: real ' + curObs().band + ' image'">
+      <img :src="curObs().file" :alt="{{ (rec.name ~ ': real ')|tojson|forceescape }} + curObs().band + ' image'">
       <figcaption class="obs-credit lg">
         <span class="obs-real">◉ REAL IMAGE · {{ rec.name }}</span>
         <span x-text="curObs().instrument"></span> · <span x-text="curObs().band"></span><template
@@ -325,7 +319,7 @@
           {{ g('roman-space-telescope', 'Roman Space Telescope') }}'s
           {{ g('coronagraph', 'Coronagraph') }} would see it — half-lit
           ({{ g('quadrature') }}, the only geometry a coronagraph can catch; fully lit would
-          hide behind the star) and through just four {{ g('bandpass', 'filters') }}.</p>
+          hide behind the star) and through just three {{ g('bandpass', 'filters') }}.</p>
         <p>Both are <strong>modelled, not photographs</strong>; flipping between them shows how
           much of a planet's colour survives Roman's coarse filter set.</p>
       </div></template>

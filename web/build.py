@@ -54,6 +54,7 @@ from pipeline.tours import resolve as resolve_tours
 from web.credits import credits_context
 from web.hz import hz_strip_svg
 from web.meta import (
+    _LY_PER_PC,
     PageMeta,
     Site,
     colour_phrase,
@@ -300,9 +301,6 @@ _PH_ASSETS_HOST = "https://eu-assets.i.posthog.com"
 # Approximate count of confirmed exoplanets, for the honest "modelling N of ~M" line. Rounded
 # so it doesn't go stale precisely; refresh occasionally from the Archive's pscomppars count.
 KNOWN_TOTAL_APPROX = 6300
-
-# Distance is stored in parsecs but shown in light-years everywhere (friendlier to non-astronomers).
-_LY_PER_PC = 3.26156
 
 
 def _fmt_insolation(s: float | None) -> str | None:
@@ -600,18 +598,24 @@ def _card_spec(rec: PlanetRecord) -> CardSpec:
     facts = [TYPE_LABELS.get(ptype, "Unknown type")]
     if rec.params.equilibrium_temp_k:
         facts.append(f"{rec.params.equilibrium_temp_k:,.0f} K equilibrium")
-    if rec.params.distance_pc:
-        facts.append(f"{rec.params.distance_pc * _LY_PER_PC:,.0f} light-years away")
+    ly = rec.params.distance_pc * _LY_PER_PC if rec.params.distance_pc else None
+    if ly is not None and ly < 0.5:
+        # Solar-system anchors sit a few millionths of a light-year away: "0 light-years" is wrong.
+        facts.append("In our own solar system")
+    elif ly:
+        facts.append(f"{ly:,.0f} light-years away")
     elif rec.discovery.year:
         facts.append(f"Found {rec.discovery.year} · {rec.discovery.method}")
 
     # Microlensing planets are never observable again by anyone; say so on the card itself,
     # not only on the page, because the card is what travels.
-    caption = (
-        "MODEL-ONLY · LIGHT NEVER ISOLABLE"
-        if not rec.is_light_isolable
-        else "MODELLED · NOT PHOTOGRAPHED"
-    )
+    # The five anchors are the other way round: their spectrum is a measurement.
+    if rec.provenance == "measured-albedo":
+        caption = "MEASURED SPECTRUM · COMPUTED COLOUR"
+    elif not rec.is_light_isolable:
+        caption = "MODEL-ONLY · LIGHT NEVER ISOLABLE"
+    else:
+        caption = "MODELLED · NOT PHOTOGRAPHED"
     return CardSpec(
         name=rec.name,
         palette=tuple(s.hex for s in tc.palette[:5]),
@@ -656,6 +660,13 @@ def _write_og_cards(records: list[PlanetRecord], out: Path) -> None:
             _write_card(job)
 
 
+def _refuse_unsafe_out(out: Path) -> None:
+    """The build wipes `out` first, so `--out .` or `--out ~` would delete the repo or home."""
+    o, cwd = out.resolve(), Path.cwd().resolve()
+    if o == cwd or o in cwd.parents or o == Path.home().resolve() or o == Path(o.anchor):
+        raise ValueError(f"refusing to build into {o}: the build deletes its output directory")
+
+
 def build(
     planets_json: Path = _DEFAULT_JSON,
     out: Path = Path("dist"),
@@ -679,8 +690,13 @@ def build(
         posthog_api_host=posthog_api_host.rstrip("/"),
         posthog_assets_host=posthog_assets_host.rstrip("/"),
     )
-    hub = {p.path: p for p in static_pages(len(records))}
+    # "Exoplanets" and "worlds" are different counts: the catalogue carries the five
+    # solar-system anchors, and copy that counts Jupiter among exoplanets is a published
+    # correction waiting to happen. Every page that says "exoplanets" uses this number.
+    n_exo = sum(1 for r in records if r.provenance != "measured-albedo")
+    hub = {p.path: p for p in static_pages(n_exo)}
 
+    _refuse_unsafe_out(out)
     if out.exists():
         shutil.rmtree(out)
     (out / "planet").mkdir(parents=True)
@@ -753,7 +769,7 @@ def build(
         stats=_stats(records),
         index_url=f"/planets.index.{build_id}.json",
         boot_planets=boot_planets,
-        n_modelled=len(records),
+        n_exoplanets=n_exo,
         known_total=KNOWN_TOTAL_APPROX,
         # The "start here" strip: the first few guided tours, as a way in that is not the grid.
         tours=tours,
@@ -801,10 +817,6 @@ def build(
     # Assets are built from re-derived palettes (above), so the discs match the site's own.
     press_assets = write_press_assets(records, out, site_url=site.base_url)
     stats = _stats(records)
-    # "Exoplanets" and "worlds" are different counts: the catalogue carries the five
-    # solar-system anchors, and press copy that counts Jupiter among exoplanets is a
-    # published correction waiting to happen.
-    n_exo = stats["total"] - stats["n_measured"]
     (out / "about.html").write_text(
         env.get_template("about.html").render(
             meta=hub["/about"], site=site, n_planets=n_exo, build_id=build_id
