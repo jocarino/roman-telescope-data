@@ -164,7 +164,7 @@ list above; keep the names readable a year out.
 
 The namesake page: the shortlist of exoplanets Roman's coronagraph could plausibly catch in
 reflected light, each with the three-band colour we predict **and an empty slot beside it for
-the colour Roman measures**. Plus a live countdown to launch (30 Aug 2026).
+the colour Roman measures**. Plus a launch clock, counting up since lift-off (30 Aug 2026).
 
 - **Words** are curated in `data/roman-targets.json`; **planet data** is re-joined against the
   current `planets.json` on every build (`pipeline/roman_board.py`), exactly like guided tours.

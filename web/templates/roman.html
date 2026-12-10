@@ -55,12 +55,12 @@
      gets the fact and loses only the ticking. #}
   <section class="rtb-launch panel" data-launch="{{ mission.launch_utc }}">
     <div class="rtb-launch-head">
-      <span class="rtb-lbl">Launch
+      <span class="rtb-lbl">Since launch
         {# Phone only: the two paragraphs below are worth reading but not worth a screen of
            scrolling before the board itself. On desktop they simply stay open. #}
         <button class="info-btn xs rtb-note-info" @click="notes = !notes" :class="notes ? 'on' : ''"
-          aria-label="Why this date, and what happens after launch"
-          title="Why this date, and what happens after launch">i</button></span>
+          aria-label="The launch, and what has happened since"
+          title="The launch, and what has happened since">i</button></span>
       <span class="rtb-vehicle">{{ mission.vehicle }} · {{ mission.site }}</span>
     </div>
     <div class="rtb-clock" role="timer" aria-live="off">
