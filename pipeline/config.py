@@ -17,7 +17,8 @@ import numpy as np
 CAHOY_GRID_DIR = Path("data/cahoy_grid")
 # Precomputed PICASO spectra (PICASO is slow + needs a 7 GB opacity DB to regenerate, so
 # these are COMMITTED for reproducibility — the pipeline/deploy rebuild reads them without
-# needing PICASO installed). Keyed by planet params.
+# needing PICASO installed). Keyed by planet id; inputs.json records the Archive values each
+# was computed from, so drift is flagged (picaso_model.check_drift).
 SPECTRA_CACHE_DIR = Path("data/picaso_spectra")
 
 # --- The one fixed grid every ReflectedFlux curve lives on -------------------------------

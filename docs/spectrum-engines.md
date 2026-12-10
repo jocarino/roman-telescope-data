@@ -45,10 +45,22 @@ tar xzf cahoy.tgz -C /tmp/cahoy
 uv run python -m pipeline.spectrum.cahoy_ingest /tmp/cahoy   # -> data/cahoy_grid/*.csv + manifest.json
 ```
 
-Each CSV has two columns `wavelength_nm, geometric_albedo`. The provider picks the nearest grid
-point in (log-distance, log-metallicity) — jovians (Z≈1–3) map to the Jupiter models, ice
-giants (Z≈10) to the Neptunes — and interpolates onto the CIE grid. (Bilinear interpolation
-across the four surrounding points is a straightforward upgrade from the v1 nearest-neighbour.)
+Each CSV has two columns `wavelength_nm, geometric_albedo`. Grid-point selection
+(`make_cahoy`) is in two steps:
+
+1. **Model class from mass** (`cahoy_class`): planets of ≥ 0.25 M_J (~79 M⊕, just below
+   Saturn) use the Jupiter models, lighter ones the Neptunes. With no mass, radius stands in
+   (≥ 8 R⊕ → Jupiter). The class is *not* taken from metallicity: the mass–metallicity relation
+   (`parametric._metallicity`, Z = 9.7 · M_J^−0.45) gives a 1 M_J planet Z ≈ 10×, which is
+   Neptune-grid territory, and it stays above the 1×–30× midpoint until ~3.6 M_J.
+2. **Nearest point within the class** in (log-distance, log-metallicity) — so metallicity only
+   picks 1× vs 3× (Jupiters) or 10× vs 30× (Neptunes). Distance is the **Sun-equivalent**
+   distance a/√L; when the orbit or the luminosity is unknown it comes from the model
+   temperature instead, (278.6 K / T)² AU.
+
+The chosen spectrum is then interpolated onto the CIE grid. (Bilinear interpolation across the
+surrounding points is a straightforward upgrade from the v1 nearest-neighbour.) The migration
+slider's Cahoy reference marks (`modelspace.cahoy_reference_points`) use the same class rule.
 
 Note on scope: Cahoy models *cool, reflected-light-dominated* giants. Hot young imaged giants
 (HR 8799, etc.) look hot in the archive (`pl_eqt` ~1000 K+), but that is *internal* heat, not
@@ -73,6 +85,14 @@ Disk (runner venv only): reference data ~179 MB; opacity DB ~7.34 GB (Zenodo rec
 against both anchors: HD 189733 b comes out blue, and a cool Jupiter reproduces the Cahoy
 grid. Any failure (missing lib, missing cache entry, run error) degrades cleanly to
 `ProviderUnavailable` → the router falls back.
+
+The cache is keyed by planet id, so an Archive revision never silently orphans a spectrum — and
+so it cannot silently go stale either: every cache hit compares the current Archive inputs
+(T_eq, host T_eff, radius, mass) against the ones the spectrum was computed from and raises a
+`PicasoCacheDriftWarning` past a tolerance (5% / 3% / 10% / 10%). The runner embeds those inputs
+in each new `.npz`; the spectra committed before that have them back-filled in
+`data/picaso_spectra/inputs.json`. `tests/test_picaso.py` fails if a cached spectrum matches no
+catalogue planet (a rename) or its planet no longer routes to PICASO.
 
 ## Why the fallback design
 

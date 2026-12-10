@@ -143,6 +143,11 @@ def build_record(
         semi_major_axis_au=pin.params.semi_major_axis_au,
         metallicity=pin.params.assumed_metallicity,
         luminosity_lsun=pin.host_star.luminosity_lsun,
+        # Same class + distance inputs the router gave make_cahoy, so the borrowed phase
+        # behaviour comes from the same grid point as the colour.
+        equilibrium_temp_k=pin.params.model_temp_k or pin.params.equilibrium_temp_k,
+        mass_m_earth=pin.params.mass_m_earth,
+        radius_r_earth=pin.params.radius_r_earth,
     )
     phase_stops = []
     for deg in PHASE_ANGLES_DEG:

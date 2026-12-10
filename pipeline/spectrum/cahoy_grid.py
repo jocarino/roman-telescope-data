@@ -39,8 +39,45 @@ class _GridPoint:
     dist_au: float
     metallicity: float
     cloud: str
+    planet: str  # "Jupiter" | "Neptune" — the grid's model class
     # phase angle (deg, ascending) -> (wavelengths_nm, albedo)
     phases: dict[int, tuple[np.ndarray, np.ndarray]]
+
+
+# --- Which of the grid's two model classes a planet belongs to ----------------------------
+# The grid's Jupiters and Neptunes differ in more than metallicity (Cahoy et al. 2010 build
+# them with different gravities and envelope masses), so the class is a statement about the
+# PLANET — chosen from its mass — and metallicity only picks 1x/3x or 10x/30x within it.
+# Choosing the class from metallicity alone sent Jupiter-mass planets to the Neptune models:
+# the Thorngren relation (parametric._metallicity, Z = 9.7 M_J^-0.45) stays above the 1x-30x
+# log-midpoint (~5.5x) up to ~3.6 M_J, so a 1 M_J Jupiter twin at 5 AU rendered blue-grey.
+# 0.25 M_J (~79 M_earth): below Saturn (0.30 M_J) with margin, well above the Neptune class.
+JUPITER_CLASS_MIN_MASS_M_EARTH = 0.25 * 317.8
+# Mass unknown: a radius proxy. Cool Saturn-mass giants sit at ~9-10 R_earth and Neptune-class
+# planets at ~4 R_earth; 8 R_earth splits them with room on both sides.
+JUPITER_CLASS_MIN_RADIUS_R_EARTH = 8.0
+# Neither known (never true for a catalogue planet past the completeness gate): metallicity,
+# split at the log-midpoint between the classes' extremes (1x and 30x).
+_CLASS_SPLIT_METALLICITY = 30.0**0.5
+
+
+def _class_from_metallicity(metallicity: float) -> str:
+    return "Jupiter" if metallicity < _CLASS_SPLIT_METALLICITY else "Neptune"
+
+
+def cahoy_class(
+    *,
+    mass_m_earth: float | None,
+    radius_r_earth: float | None,
+    metallicity: float,
+) -> str:
+    """"Jupiter" or "Neptune": which of the grid's model classes this planet belongs to.
+    Mass decides; radius stands in when mass is unknown; metallicity only as a last resort."""
+    if mass_m_earth is not None and mass_m_earth > 0:
+        return "Jupiter" if mass_m_earth >= JUPITER_CLASS_MIN_MASS_M_EARTH else "Neptune"
+    if radius_r_earth is not None and radius_r_earth > 0:
+        return "Jupiter" if radius_r_earth >= JUPITER_CLASS_MIN_RADIUS_R_EARTH else "Neptune"
+    return _class_from_metallicity(metallicity)
 
 
 @lru_cache(maxsize=4)  # the grid is ~300 files; load it once per process, not once per planet
@@ -66,6 +103,7 @@ def _load_manifest(grid_dir: Path) -> list[_GridPoint]:
                 dist_au=float(p["dist_au"]),
                 metallicity=float(p["metallicity"]),
                 cloud=str(p.get("cloud", "cahoy")),
+                planet=str(p.get("planet") or _class_from_metallicity(float(p["metallicity"]))),
                 phases=phases,
             )
         )
@@ -113,11 +151,12 @@ def grid_albedo_at(
     *,
     dist_au: float,
     metallicity: float,
+    mass_m_earth: float | None = None,
+    radius_r_earth: float | None = None,
     grid_dir: Path = CAHOY_GRID_DIR,
 ) -> np.ndarray:
-    """Full-phase albedo the grid itself publishes at one of its distances, at the nearest
-    available metallicity (which also picks the Jupiter/Neptune class — the two classes occupy
-    disjoint metallicity ranges: 1-3× vs 10-30× solar).
+    """Full-phase albedo the grid itself publishes at one of its distances: the planet's model
+    class (`cahoy_class`, from mass/radius), at the nearest metallicity within that class.
 
     Raises ProviderUnavailable when the grid is not installed, like every other entry point
     here, so callers can degrade rather than break.
@@ -126,20 +165,33 @@ def grid_albedo_at(
     at_distance = [p for p in points if abs(p.dist_au - dist_au) < 1e-6]
     if not at_distance:
         raise ProviderUnavailable(f"Cahoy grid has no point at {dist_au} AU.")
+    cls = cahoy_class(
+        mass_m_earth=mass_m_earth, radius_r_earth=radius_r_earth, metallicity=metallicity
+    )
     point = min(
-        at_distance,
+        _in_class(at_distance, cls),
         key=lambda p: abs(np.log10(p.metallicity) - np.log10(max(metallicity, 0.1))),
     )
     return CahoyProvider(point).geometric_albedo(wavelengths_nm)
 
 
-def _nearest(points: list[_GridPoint], dist_au: float, metallicity: float) -> _GridPoint:
+def _in_class(points: list[_GridPoint], cls: str) -> list[_GridPoint]:
+    """The points of one model class; all points if the grid lacks that class entirely (a
+    partial install), so selection degrades to nearest-metallicity rather than failing."""
+    return [p for p in points if p.planet == cls] or points
+
+
+def _nearest(
+    points: list[_GridPoint], dist_au: float, metallicity: float, cls: str
+) -> _GridPoint:
+    """Nearest point in (log-distance, log-metallicity) WITHIN the planet's model class."""
+
     def cost(p: _GridPoint) -> float:
         return (np.log10(p.dist_au) - np.log10(max(dist_au, 0.1))) ** 2 + (
             np.log10(p.metallicity) - np.log10(max(metallicity, 0.1))
         ) ** 2
 
-    return min(points, key=cost)
+    return min(_in_class(points, cls), key=cost)
 
 
 def sun_equivalent_au(semi_major_axis_au: float, luminosity_lsun: float | None) -> float:
@@ -153,19 +205,53 @@ def sun_equivalent_au(semi_major_axis_au: float, luminosity_lsun: float | None) 
     return semi_major_axis_au / luminosity_lsun**0.5
 
 
+# Zero-albedo, full-redistribution equilibrium temperature at 1 AU from the Sun (K):
+# T_eq = 278.6 K * L^(1/4) / sqrt(a), so the Sun-equivalent distance is (278.6 / T_eq)^2.
+_T_EQ_1AU_K = 278.6
+
+
+def sun_equivalent_au_from_temperature(equilibrium_temp_k: float) -> float:
+    """Sun-equivalent distance from the planet's temperature alone: (278.6 K / T)^2 AU.
+    Needs no orbit and no luminosity, so it covers planets missing either."""
+    return (_T_EQ_1AU_K / equilibrium_temp_k) ** 2
+
+
+def _grid_distance(
+    semi_major_axis_au: float | None,
+    luminosity_lsun: float | None,
+    equilibrium_temp_k: float | None,
+) -> float:
+    """Sun-equivalent distance used to pick a grid point: from the orbit + luminosity when both
+    are known; otherwise from the (model) temperature; the raw orbit only if that is all there
+    is. 2 AU (a mid-grid guess) only when nothing at all is known."""
+    have_t = equilibrium_temp_k is not None and equilibrium_temp_k > 0
+    if semi_major_axis_au is not None and luminosity_lsun is not None and luminosity_lsun > 0:
+        return sun_equivalent_au(semi_major_axis_au, luminosity_lsun)
+    if have_t:
+        return sun_equivalent_au_from_temperature(equilibrium_temp_k)  # type: ignore[arg-type]
+    if semi_major_axis_au is not None:
+        return semi_major_axis_au
+    return 2.0
+
+
 def make_cahoy(
     *,
     semi_major_axis_au: float | None,
     metallicity: float,
     luminosity_lsun: float | None = None,
+    equilibrium_temp_k: float | None = None,
+    mass_m_earth: float | None = None,
+    radius_r_earth: float | None = None,
     grid_dir: Path = CAHOY_GRID_DIR,
     **_ignored,
 ) -> CahoyProvider:
-    """Factory for the router. Raises ProviderUnavailable if the grid is not installed."""
+    """Factory for the router. Raises ProviderUnavailable if the grid is not installed.
+
+    The model class (Jupiter vs Neptune) comes from mass/radius (`cahoy_class`); distance from
+    starlight (`_grid_distance`); metallicity then picks 1x/3x or 10x/30x within the class."""
     points = _load_manifest(grid_dir)  # raises ProviderUnavailable if absent
-    dist = (
-        sun_equivalent_au(semi_major_axis_au, luminosity_lsun)
-        if semi_major_axis_au is not None
-        else 2.0
+    dist = _grid_distance(semi_major_axis_au, luminosity_lsun, equilibrium_temp_k)
+    cls = cahoy_class(
+        mass_m_earth=mass_m_earth, radius_r_earth=radius_r_earth, metallicity=metallicity
     )
-    return CahoyProvider(_nearest(points, dist, metallicity))
+    return CahoyProvider(_nearest(points, dist, metallicity, cls))

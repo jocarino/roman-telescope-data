@@ -80,8 +80,15 @@ def run(eqt, radius, mass, teff, metallicity, logg_star, semi_major, out) -> Non
     grid = np.arange(_OUT_LO_NM, _OUT_HI_NM + _OUT_STEP_NM / 2, _OUT_STEP_NM)
     resampled = np.interp(grid, wl_nm, albedo)
 
-    # metallicity rides along so the main env records what was actually modelled.
-    np.savez(out, wl_nm=grid, albedo=resampled, metallicity=float(metallicity))
+    # metallicity rides along so the main env records what was actually modelled; the Archive
+    # inputs ride along so the main env can tell when they have drifted since this run
+    # (picaso_model.check_drift).
+    np.savez(
+        out, wl_nm=grid, albedo=resampled, metallicity=float(metallicity),
+        input_equilibrium_temp_k=float(eqt), input_teff_k=float(teff),
+        input_radius_r_earth=float(radius), input_mass_m_earth=float(mass),
+        input_semi_major_axis_au=float(semi_major),
+    )
     if os.path.exists(starfile):
         os.remove(starfile)
     print(f"wrote {out}  (A(450)={resampled[100]:.3f} A(700)={resampled[350]:.3f})")
