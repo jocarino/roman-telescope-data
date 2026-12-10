@@ -14,12 +14,14 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from pipeline.catalog import _slug, catalog_bulk, catalog_planets
+from pipeline import provenance
+from pipeline.catalog import CURATED_NAMES, _slug, catalog_bulk, catalog_planets
 from pipeline.config import INSTRUMENTS, ROMAN_CGI
 from pipeline.demo_planets import demo_planets
 from pipeline.drift import fingerprint_rows
 from pipeline.emit.cache import cached_build_record
 from pipeline.emit.writer import DEFAULT_OUT, write_planets
+from pipeline.fetch.archive import _adql_bulk
 from pipeline.models import PlanetsFile
 from pipeline.solar_system import solar_system_planets
 from pipeline.system import attach_systems
@@ -53,6 +55,14 @@ def cmd_build(args: argparse.Namespace) -> None:
         catalog, archive_rows = catalog_bulk(args.bulk, use_cache=not args.no_cache)
         inputs = solar_system_planets() + catalog
         archive_snapshot = asdict(fingerprint_rows([asdict(row) for row in archive_rows]))
+        # The drift probe has no row limit; a build cut off at --bulk N is not the full set and
+        # would look like "+k planets" forever, so it must not become a release baseline.
+        if any(q.adql == _adql_bulk(args.bulk) and q.rows >= args.bulk
+               for q in provenance.recorded_queries()):
+            print(f"\nWARNING: the Archive returned the full --bulk {args.bulk} rows, so this "
+                  "build may be missing planets. No drift snapshot written; raise --bulk to "
+                  "release it.")
+            archive_snapshot = None
     else:
         catalog, archive_rows = catalog_planets(use_cache=not args.no_cache)
         inputs = solar_system_planets() + catalog
@@ -88,6 +98,15 @@ def cmd_build(args: argparse.Namespace) -> None:
         # needs nothing further; only `attach_systems` is a pipeline-time batch pass, and it
         # is re-run below over the whole set so the new planet links to its siblings and they
         # link back to it.
+        # The weekly refresh only pulls planets with a distance (plus the curated list), so a
+        # merged planet without one would be reported as removed and then dropped again.
+        no_distance = [r.pl_name for r in archive_rows
+                       if r.sy_dist is None and r.pl_name not in CURATED_NAMES]
+        if no_distance:
+            raise SystemExit(
+                f"Refusing to merge {', '.join(no_distance)}: the Archive has no distance "
+                "(sy_dist), so the next catalogue refresh would drop it. Use --out instead."
+            )
         existing = PlanetsFile.model_validate_json(args.merge_into.read_text())
         archive_snapshot = (existing.provenance or {}).get("archive_snapshot")
         if archive_snapshot is not None:

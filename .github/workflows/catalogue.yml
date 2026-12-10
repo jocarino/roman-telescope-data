@@ -32,8 +32,8 @@ concurrency:
   group: catalogue-refresh
   cancel-in-progress: false
 
-env:
-  GH_TOKEN: ${{ github.token }}
+# No workflow-wide GH_TOKEN: only the steps that call `gh` get one, so the build, the tests and
+# their dependencies run without a write-capable token (checkout does not persist it either).
 
 jobs:
   probe:
@@ -48,14 +48,19 @@ jobs:
       pr_open: ${{ steps.existing.outputs.pr_open }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Install uv
-        run: curl -LsSf https://astral.sh/uv/install.sh | sh
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        with:
+          version: "0.13.7"
 
       - name: Sync deps
         run: uv sync --frozen --no-dev
 
       - name: Fetch the baseline manifest from the pinned data release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           tag=$(cat data/RELEASE)
           test -n "$tag"
@@ -71,6 +76,8 @@ jobs:
       - name: Is a data PR already open?
         id: existing
         # Retry pending data PRs instead of opening duplicate releases.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           branches=$(gh pr list --state open --search "head:data/refresh-" --json headRefName --jq '.[].headRefName')
           if [ -n "$branches" ]; then
@@ -92,6 +99,7 @@ jobs:
         # (blocked merge, missing check, disabled workflow): say so instead of retrying quietly.
         if: always()
         env:
+          GH_TOKEN: ${{ github.token }}
           TG_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TG_CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -143,14 +151,19 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-      - name: Install uv
-        run: curl -LsSf https://astral.sh/uv/install.sh | sh
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        with:
+          version: "0.13.7"
 
       - name: Sync deps
         run: uv sync --frozen
 
       - name: Fetch the previous release (baseline for the gate and the diff)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           tag=$(cat data/RELEASE)
           test -n "$tag"
@@ -211,6 +224,8 @@ jobs:
 
       - name: Publish the release
         id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           tag="data-$(date -u +%Y%m%d-%H%M)"
           # Same stamp scripts/release-data.sh applies: the tag is chosen here, after the
@@ -227,6 +242,7 @@ jobs:
       - name: Open the data/RELEASE PR
         id: pr
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.release.outputs.tag }}
           HEADLINE: ${{ needs.probe.outputs.headline }}
           MOVED: ${{ steps.diff.outputs.summary }}
@@ -238,7 +254,10 @@ jobs:
           git checkout -b "$branch"
           git add data/RELEASE
           git commit -m "Data release ${TAG}" -m "${HEADLINE}. ${MOVED}"
-          git push -u origin "$branch"
+          # checkout keeps no credentials; authenticate this one push the way checkout would.
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic ${auth}" \
+            push -u origin "$branch"
           {
             echo "Opened by the \`catalogue-refresh\` workflow because the Archive moved."
             echo

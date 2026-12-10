@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import sqlite3
@@ -277,3 +278,27 @@ def test_baseline_download_failure_stops_refresh(tmp_path, monkeypatch):
 def test_explicit_missing_baseline_is_an_error(tmp_path):
     with pytest.raises(FileNotFoundError):
         drift.load_baseline(tmp_path / "missing.json")
+
+
+def test_merge_refuses_planet_the_refresh_would_drop(archive, partial_merge):
+    with pytest.raises(SystemExit, match="no distance"):
+        partial_merge([_row()], [_row("New b", sy_dist=None)])
+
+
+@pytest.mark.parametrize("bulk,released", [(1, False), (2, True)])
+def test_bulk_build_cut_off_at_its_limit_writes_no_baseline(monkeypatch, tmp_path, bulk, released):
+    from pipeline import provenance
+    from pipeline.fetch import archive as tap
+
+    provenance.reset_queries()
+    payload = json.dumps([_row()]).encode()
+    monkeypatch.setattr(tap.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(payload))
+    monkeypatch.setattr(catalog, "fetch_by_names", lambda *a, **kw: [])
+    monkeypatch.setattr(cli, "solar_system_planets", lambda: [])
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "planets.json"
+    cli.cmd_build(argparse.Namespace(source="catalog", bulk=bulk, planet=None,
+        targets_only=False, no_cache=True, limit=None, merge_into=None, out=out))
+    provenance.reset_queries()
+    snapshot = json.loads(out.read_text())["provenance"].get("archive_snapshot")
+    assert (snapshot is not None) is released
