@@ -267,6 +267,7 @@ def migration_track(
             semi_major_axis_au=semi_major_axis_au,
             radius_r_earth=radius_r_earth,
             metallicity=metallicity,
+            mass_m_earth=mass_m_earth,
             ratio_range=(ratios[0], ratios[-1]),
             luminosity_lsun=luminosity_lsun,
         ),
@@ -281,6 +282,7 @@ def cahoy_reference_points(
     metallicity: float | None,
     ratio_range: tuple[float, float],
     luminosity_lsun: float | None = None,
+    mass_m_earth: float | None = None,
 ) -> tuple[CahoyPoint, ...]:
     """The Cahoy et al. 2010 grid's own answer at its four native distances, lit by this
     planet's star. Reference marks for the slider, so the modelled track can be read against
@@ -303,7 +305,10 @@ def cahoy_reference_points(
     points: list[CahoyPoint] = []
     for au in CAHOY_DISTANCES_AU:
         try:
-            albedo = grid_albedo_at(GRID_NM, dist_au=au, metallicity=metallicity)
+            albedo = grid_albedo_at(
+                GRID_NM, dist_au=au, metallicity=metallicity,
+                mass_m_earth=mass_m_earth, radius_r_earth=radius_r_earth,
+            )
         except ProviderUnavailable:
             return ()
         ratio = au / sun_equivalent_au(semi_major_axis_au, luminosity_lsun)

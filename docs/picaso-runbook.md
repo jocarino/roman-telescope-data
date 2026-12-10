@@ -74,6 +74,12 @@ Implemented and verified. Key decisions that differ from / refine the plan below
   the main venv just loads that cache (and can subprocess the runner to fill a miss). So the
   main pipeline, tests, and deploy need neither PICASO nor the 7 GB DB — only the committed
   `.npz`. Tests pass in the main venv against the committed cache.
+- **Stale-cache guard (2026-12):** the runner now embeds its Archive inputs in the `.npz`
+  (`input_equilibrium_temp_k`, `input_teff_k`, `input_radius_r_earth`, `input_mass_m_earth`,
+  `input_semi_major_axis_au`); the older committed spectra have theirs back-filled in
+  `data/picaso_spectra/inputs.json`. A cache hit whose current Archive values have drifted past
+  tolerance raises `PicasoCacheDriftWarning` — the cue to regenerate that spectrum. After
+  regenerating, its `inputs.json` entry can be dropped (the embedded inputs take precedence).
 - **Result:** HD 189733 b → `#007cff` (blue ✓, Anchor 2). Classic hot Jupiters now
   differentiated (`#007cff`/`#0080ff`/`#008fff`/`#7bcbff`/…) vs near-identical parametric.
 - **ARTIFACT — FIXED:** young *imaged* giants (HR 8799 b/c/e, HD 95086 b, 51 Eridani b, GJ 504 b)

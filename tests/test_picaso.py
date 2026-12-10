@@ -96,3 +96,99 @@ def test_unavailable_without_cache_or_venv(monkeypatch, tmp_path):
     with pytest.raises(ProviderUnavailable):
         make_picaso(equilibrium_temp_k=1200.0, radius_r_earth=12.0, mass_m_earth=300.0,
                     teff_k=5500.0, metallicity=1.0, planet_id="hd-189733-b")
+
+
+# --- Cache integrity: every committed spectrum belongs to a planet that routes to it --------
+_CACHE_DIR = pathlib.Path("data/picaso_spectra")
+_CACHED_IDS = sorted(f.stem.removeprefix("picaso_") for f in _CACHE_DIR.glob("picaso_*.npz"))
+
+
+def test_every_cached_spectrum_records_its_inputs():
+    """Each .npz has stored inputs (embedded or in inputs.json), and the manifest names no
+    spectrum that no longer exists."""
+    from pipeline.spectrum.picaso_model import INPUTS_MANIFEST, stored_inputs
+
+    assert _CACHED_IDS, "no committed PICASO spectra found"
+    for pid in _CACHED_IDS:
+        assert stored_inputs(pid) is not None, f"{pid}: no recorded inputs"
+    import json
+
+    listed = set(json.loads((_CACHE_DIR / INPUTS_MANIFEST).read_text())["spectra"])
+    missing = listed - set(_CACHED_IDS)
+    assert not missing, f"manifest lists missing spectra: {missing}"
+
+
+@pytest.mark.parametrize("pid", _CACHED_IDS)
+def test_cached_spectrum_inputs_route_to_picaso(pid):
+    """With the inputs it was computed from, the router picks this cached spectrum."""
+    from pipeline.spectrum.picaso_model import stored_inputs
+
+    s = stored_inputs(pid)
+    chosen = router.choose_model(
+        equilibrium_temp_k=s["equilibrium_temp_k"], radius_r_earth=s["radius_r_earth"],
+        mass_m_earth=s["mass_m_earth"], semi_major_axis_au=s.get("semi_major_axis_au"),
+        teff_k=s["teff_k"], planet_id=pid,
+    )
+    assert chosen.source == "picaso"
+
+
+@needs_planets
+@pytest.mark.parametrize("pid", _CACHED_IDS)
+def test_cached_spectrum_matches_a_catalogue_planet_that_routes_to_picaso(pid):
+    """A renamed/removed planet would leave an orphan .npz the router never reaches — and a
+    planet whose new Archive values route it away from PICASO would too. Both fail here."""
+    import warnings
+
+    from pipeline.spectrum.picaso_model import PicasoCacheDriftWarning
+
+    assert pid in _BY_ID, f"{pid}: cached PICASO spectrum matches no catalogue id (renamed?)"
+    rec = _BY_ID[pid]
+    p = rec.params
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PicasoCacheDriftWarning)  # current data must not drift
+        chosen = router.choose_model(
+            equilibrium_temp_k=p.model_temp_k or p.equilibrium_temp_k,
+            radius_r_earth=p.radius_r_earth, mass_m_earth=p.mass_m_earth,
+            semi_major_axis_au=p.semi_major_axis_au, teff_k=rec.host_star.teff_k,
+            luminosity_lsun=rec.host_star.luminosity_lsun, planet_id=pid,
+        )
+    assert chosen.source == "picaso"
+
+
+def test_cache_hit_warns_when_archive_inputs_drift():
+    from pipeline.spectrum.picaso_model import PicasoCacheDriftWarning
+
+    drifted = dict(_HD189733B, mass_m_earth=_HD189733B["mass_m_earth"] * 1.5)
+    with pytest.warns(PicasoCacheDriftWarning, match="mass_m_earth"):
+        p = make_picaso(**drifted, metallicity=1.0, planet_id="hd-189733-b")
+    assert p.metallicity == 1.0  # still served: the warning flags it, it does not drop it
+
+
+def test_cache_hit_is_silent_within_tolerance():
+    import warnings
+
+    from pipeline.spectrum.picaso_model import PicasoCacheDriftWarning
+
+    nudged = dict(_HD189733B, equilibrium_temp_k=_HD189733B["equilibrium_temp_k"] * 1.02)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", PicasoCacheDriftWarning)
+        make_picaso(**nudged, metallicity=1.0, planet_id="hd-189733-b")
+
+
+def test_embedded_inputs_take_precedence_and_missing_inputs_warn(tmp_path, monkeypatch):
+    """New runner output embeds its inputs; an old spectrum with no record at all warns."""
+    from pipeline.spectrum import picaso_model
+    from pipeline.spectrum.picaso_model import PicasoCacheDriftWarning, stored_inputs
+
+    monkeypatch.setattr(picaso_model, "SPECTRA_CACHE_DIR", tmp_path)
+    wl = np.linspace(350, 1000, 651)
+    np.savez(tmp_path / "picaso_new-b.npz", wl_nm=wl, albedo=np.full_like(wl, 0.1),
+             metallicity=1.0, input_equilibrium_temp_k=1000.0, input_teff_k=5000.0,
+             input_radius_r_earth=12.0, input_mass_m_earth=300.0, input_semi_major_axis_au=0.03)
+    np.savez(tmp_path / "picaso_old-b.npz", wl_nm=wl, albedo=np.full_like(wl, 0.1),
+             metallicity=1.0)
+    assert stored_inputs("new-b")["teff_k"] == 5000.0
+    assert stored_inputs("old-b") is None
+    with pytest.warns(PicasoCacheDriftWarning, match="records no input"):
+        make_picaso(equilibrium_temp_k=1000.0, radius_r_earth=12.0, mass_m_earth=300.0,
+                    teff_k=5000.0, metallicity=1.0, planet_id="old-b")

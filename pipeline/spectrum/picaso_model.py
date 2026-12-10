@@ -17,8 +17,11 @@ ProviderUnavailable and the router falls back — the fallback contract is prese
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
+import warnings
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +32,26 @@ from pipeline.spectrum.base import ProviderUnavailable
 # PICASO v1 runs are cloud-free (see picaso_runner.py); the label a PICASO-built record carries
 # when the parametric model's own label would claim clouds.
 PICASO_CLOUD_STATE = "cloud-free (PICASO radiative transfer)"
+
+
+# The Archive inputs each cached spectrum was computed from. New runs embed them in the .npz
+# (`input_<name>` keys, see picaso_runner.py); spectra committed before that carry none, so
+# their inputs live in this sidecar instead.
+INPUTS_MANIFEST = "inputs.json"
+
+# Relative drift from the stored value beyond which a cached spectrum is flagged as stale.
+# Temperature and the star set the chemistry and the illuminant the run assumed, so they are
+# held tighter than radius/mass, which only enter through gravity.
+DRIFT_TOLERANCE: dict[str, float] = {
+    "equilibrium_temp_k": 0.05,
+    "teff_k": 0.03,
+    "radius_r_earth": 0.10,
+    "mass_m_earth": 0.10,
+}
+
+
+class PicasoCacheDriftWarning(UserWarning):
+    """A cached PICASO spectrum was computed from Archive values that have since moved."""
 
 
 class PicasoProvider:
@@ -55,6 +78,56 @@ def cache_path(planet_id: str) -> Path:
 def _load(cache_file: Path) -> PicasoProvider:
     d = np.load(cache_file)
     return PicasoProvider(d["wl_nm"], d["albedo"], float(d["metallicity"]))
+
+
+@lru_cache(maxsize=4)
+def _manifest(cache_dir: Path) -> dict[str, dict[str, float]]:
+    path = cache_dir / INPUTS_MANIFEST
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text()).get("spectra", {})
+
+
+def stored_inputs(planet_id: str, cache_file: Path | None = None) -> dict[str, float] | None:
+    """The inputs a cached spectrum was computed from: embedded in the .npz if the runner
+    wrote them, else from the sidecar manifest. None if neither records them."""
+    cache_file = cache_file or cache_path(planet_id)
+    if cache_file.exists():
+        d = np.load(cache_file)
+        embedded = {k: float(d[f"input_{k}"]) for k in DRIFT_TOLERANCE if f"input_{k}" in d}
+        if len(embedded) == len(DRIFT_TOLERANCE):
+            return embedded
+    entry = _manifest(cache_file.parent).get(planet_id)
+    return dict(entry) if entry is not None else None
+
+
+def check_drift(planet_id: str, current: dict[str, float | None],
+                cache_file: Path | None = None) -> list[str]:
+    """Compare the current Archive values against the ones the cached spectrum was computed
+    from; warn (PicasoCacheDriftWarning) for every input that moved beyond DRIFT_TOLERANCE.
+    The cache is keyed by planet id so an Archive revision cannot silently orphan it — the
+    price is that it cannot silently go stale either, which is what this check is for.
+    Returns the drift messages (empty when everything is within tolerance)."""
+    stored = stored_inputs(planet_id, cache_file)
+    if stored is None:
+        msg = (f"PICASO cache for {planet_id!r} records no input parameters; cannot tell "
+               f"whether it still matches the Archive. Add it to {INPUTS_MANIFEST}.")
+        warnings.warn(msg, PicasoCacheDriftWarning, stacklevel=3)
+        return [msg]
+    drifts = []
+    for key, tol in DRIFT_TOLERANCE.items():
+        now, then = current.get(key), stored.get(key)
+        if now is None or then is None or then == 0:
+            continue
+        rel = abs(now - then) / abs(then)
+        if rel > tol:
+            drifts.append(f"{key} {then:g} -> {now:g} ({rel:+.0%}, tolerance {tol:.0%})")
+    if drifts:
+        msg = (f"STALE PICASO SPECTRUM for {planet_id!r}: Archive inputs moved since it was "
+               f"computed: {'; '.join(drifts)}. Regenerate it (docs/picaso-runbook.md).")
+        warnings.warn(msg, PicasoCacheDriftWarning, stacklevel=3)
+        return [msg]
+    return []
 
 
 def _try_generate(cache_file: Path, *, eqt, radius, mass, teff, metallicity, semi_major) -> bool:
@@ -96,6 +169,10 @@ def make_picaso(
         raise ProviderUnavailable("PICASO cache is keyed by planet id; none given.")
     cache_file = cache_path(planet_id)
     if cache_file.exists():
+        check_drift(planet_id, {
+            "equilibrium_temp_k": equilibrium_temp_k, "teff_k": teff_k,
+            "radius_r_earth": radius_r_earth, "mass_m_earth": mass_m_earth,
+        }, cache_file)
         return _load(cache_file)
 
     if radius_r_earth is None or mass_m_earth is None or equilibrium_temp_k is None:
