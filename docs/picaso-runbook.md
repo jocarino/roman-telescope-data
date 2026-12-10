@@ -76,7 +76,7 @@ Implemented and verified. Key decisions that differ from / refine the plan below
   `.npz`. Tests pass in the main venv against the committed cache.
 - **Result:** HD 189733 b → `#007cff` (blue ✓, Anchor 2). Classic hot Jupiters now
   differentiated (`#007cff`/`#0080ff`/`#008fff`/`#7bcbff`/…) vs near-identical parametric.
-- **ARTIFACT — FIXED:** young *imaged* giants (HR 8799 b/c/e, HD 95086 b, 51 Eri b, GJ 504 b)
+- **ARTIFACT — FIXED:** young *imaged* giants (HR 8799 b/c/e, HD 95086 b, 51 Eridani b, GJ 504 b)
   previously routed to PICASO and clipped to `#0000ff` (pure blue), because their archive
   `pl_eqt` (~1000–1200 K) is *internal* heat, not irradiation. Fix: the router now selects the
   engine by the **irradiation** temperature (computed from star + orbit — `_model_temperature`

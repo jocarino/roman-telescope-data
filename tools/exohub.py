@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import http.server
 import io
+import json
 import os
 import re
 import subprocess
@@ -93,15 +94,63 @@ def port_for(branch: str, taken: set[int]) -> int:
     return port
 
 
+def _port_store() -> Path:
+    """Where first-come port assignments persist: the shared git dir, so every worktree of
+    this repo reads the same table and none of them commits it."""
+    out = _run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"])
+    return Path(out.strip()) / "exohub-ports.json"
+
+
+def _load_store(store: Path) -> dict[str, int]:
+    try:
+        raw = json.loads(store.read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(b): int(p) for b, p in raw.items()
+            if isinstance(p, int) and POOL_START <= p < POOL_START + POOL_SIZE}
+
+
 def assign_ports() -> dict[str, int]:
-    """branch -> stable port, resolving collisions deterministically."""
-    taken: set[int] = set()
+    """branch -> stable port.
+
+    A port, once given, is kept: assignments persist first-come in the shared git dir, so a
+    new branch whose hash collides with an existing worktree probes *past* it instead of
+    re-sorting the table and shifting the older worktree off the port its open tabs point at.
+    main is always MAIN_PORT and never stored.
+    """
+    trees = worktrees()
+    try:
+        store = _port_store()
+    except (OSError, subprocess.CalledProcessError):
+        store = None
+    saved = _load_store(store) if store else {}
+    live = {t.branch for t in trees}
+    # Branches that no longer have a worktree release their ports.
+    saved = {b: p for b, p in saved.items() if b in live and b not in ("main", "master")}
+
     out: dict[str, int] = {}
-    for t in worktrees():
+    taken: set[int] = {MAIN_PORT}
+    # Existing assignments first, oldest claim wins a (corrupt-file) duplicate.
+    for branch, port in saved.items():
+        if port not in taken:
+            out[branch] = port
+            taken.add(port)
+    for t in trees:
+        if t.branch in out:
+            continue
         p = port_for(t.branch, taken)
         taken.add(p)
         out[t.branch] = p
-    return out
+
+    stored = {b: p for b, p in out.items() if b not in ("main", "master")}
+    if store is not None and stored != _load_store(store):
+        try:
+            store.write_text(json.dumps(stored, indent=1) + "\n")
+        except OSError:
+            pass  # read-only or missing git dir: assignments are still correct for this run
+    return {t.branch: out[t.branch] for t in trees}
 
 
 # --- live scan -------------------------------------------------------------
@@ -252,6 +301,15 @@ def _tree_for_cwd() -> Worktree | None:
     return max(candidates, key=lambda t: len(str(t.path)), default=None)
 
 
+def build_python() -> list[str]:
+    """The interpreter that can run web.build. exohub itself is stdlib-only and may be started
+    by bare python3, which has no jinja2 — the build needs the project venv, so go through uv
+    when it is available and fall back to this interpreter otherwise."""
+    if which("uv"):
+        return ["uv", "run", "python"]
+    return [sys.executable or "python3"]
+
+
 def cmd_serve(args) -> int:
     tree = _tree_for_cwd()
     if tree is None:
@@ -267,7 +325,7 @@ def cmd_serve(args) -> int:
 
     if args.build:
         print(f"[{label}] building dist/ …", file=sys.stderr)
-        subprocess.run([sys.executable, "-m", "web.build", "--out", "dist"],
+        subprocess.run([*build_python(), "-m", "web.build", "--out", "dist"],
                        cwd=root, check=True)
     if not dist.is_dir():
         print(f"! {dist} does not exist — run with --build first", file=sys.stderr)

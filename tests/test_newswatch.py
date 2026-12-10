@@ -582,6 +582,27 @@ def test_a_failed_send_reports_what_already_went_out(aliases, monkeypatch):
     assert delivered == [first]
 
 
+def test_a_failed_attachment_still_counts_the_alert_as_delivered(aliases, monkeypatch):
+    """With --attach-full the message went out before the upload failed; re-sending it next
+    run would duplicate an alert the reader already has."""
+    monkeypatch.setattr(nw, "_ALIASES", aliases)
+
+    class AttachFailsTG:
+        def message(self, html):
+            pass
+        def document(self, *a, **k):
+            raise OSError("upload failed")
+
+    it = _item(PRESS, "Signs of water on K2-18 b", "a1")
+    it.planets, it.hosts = nw.find_planets(it.title, aliases)
+    delivered: list = []
+    with pytest.raises(OSError):
+        nw.notify_items(AttachFailsTG(), [it], _cat(), "https://example.test",
+                        now=datetime.now(UTC), attach=True,
+                        playbook=nw.load_playbook(PLAYBOOK_FIXTURE), delivered=delivered)
+    assert delivered == [it]
+
+
 def test_items_over_the_cap_stay_unseen_for_the_next_run(monkeypatch):
     """Marking them seen meant a story that lost out to the cap was never alerted, ever."""
     monkeypatch.setattr(nw, "save_state", lambda state: None)

@@ -17,8 +17,9 @@ shown in the "How to read this" panel — a run with no grid/opacity data simply
 
 `parametric` is always available, so there is always an answer. Cahoy/PICASO "light up"
 automatically once their data is installed — **no code changes.** In the deployed full
-catalog (5,759 planets) the mix is **4,439 parametric / 1,320 cahoy**, with PICASO active
-for selected targets via its committed spectrum cache (see Provider 3).
+catalog (release `data-20261210-1129`: 5,898 records) the mix is **4,544 parametric / 1,342
+cahoy / 7 picaso** — PICASO active for selected targets via its committed spectrum cache (see
+Provider 3) — plus the five solar-system anchors, which use measured albedo spectra.
 
 ## Provider 1 — parametric (always on)
 

@@ -22,7 +22,7 @@ was replacing it with a standard setup (below — done, see the runbook).
 The Cahoy grid we already ship **is** validated PICASO output for cool giants, so PICASO adds
 little there. Point it at what Cahoy does **not** cover:
 
-- **Hot Jupiters** (HD 189733 b, 51 Peg b, WASP-*) — currently parametric, all similar blues.
+- **Hot Jupiters** (HD 189733 b, 51 Pegasi b, WASP-*) — currently parametric, all similar blues.
 - **Sub-Neptunes / warm Neptunes** off the Cahoy grid points.
 - **Arbitrary metallicities / temperatures** between grid nodes.
 
