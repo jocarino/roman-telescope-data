@@ -43,8 +43,8 @@
   }
   function hideTip() { TIP.style.display = "none"; }
   function tipHtml(p, extra) {
-    return '<span class="ct-sw" style="background:' + p.hex + '"></span><b>' + exoEsc(p.name) +
-      "</b><br><span class=\"ct-dim\">" + p.hex + (extra ? " · " + extra : "") + "</span>";
+    return '<span class="ct-sw" style="background:' + exoEsc(p.hex) + '"></span><b>' + exoEsc(p.name) +
+      "</b><br><span class=\"ct-dim\">" + exoEsc(p.hex) + (extra ? " · " + extra : "") + "</span>";
   }
 
   // ── Canvas plumbing: size to container width, redraw on resize ───────────
