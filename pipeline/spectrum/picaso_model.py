@@ -17,7 +17,6 @@ ProviderUnavailable and the router falls back — the fallback contract is prese
 
 from __future__ import annotations
 
-import hashlib
 import os
 import subprocess
 from pathlib import Path
@@ -27,31 +26,35 @@ import numpy as np
 from pipeline.config import SPECTRA_CACHE_DIR
 from pipeline.spectrum.base import ProviderUnavailable
 
+# PICASO v1 runs are cloud-free (see picaso_runner.py); the label a PICASO-built record carries
+# when the parametric model's own label would claim clouds.
+PICASO_CLOUD_STATE = "cloud-free (PICASO radiative transfer)"
+
 
 class PicasoProvider:
-    """Loads a precomputed albedo curve (from the isolated-venv runner) and interpolates."""
+    """Loads a precomputed albedo curve (from the isolated-venv runner) and interpolates.
+    `metallicity` is the value the spectrum was actually computed at (x solar)."""
 
-    def __init__(self, wavelengths_nm: np.ndarray, albedo: np.ndarray):
+    def __init__(self, wavelengths_nm: np.ndarray, albedo: np.ndarray, metallicity: float):
         self._wl = wavelengths_nm
         self._albedo = albedo
+        self.metallicity = metallicity
 
     def geometric_albedo(self, wavelengths_nm: np.ndarray) -> np.ndarray:
         wl = np.asarray(wavelengths_nm, dtype=float)
         return np.clip(np.interp(wl, self._wl, self._albedo), 0.0, 1.0)
 
 
-def _cache_key(eqt: float, radius: float, mass: float, teff: float, metallicity: float) -> str:
-    """MUST match pipeline.spectrum.picaso_runner.cache_key exactly."""
-    payload = repr(sorted({
-        "eqt": round(eqt, 1), "r": round(radius, 3), "m": round(mass, 2),
-        "teff": round(teff, 1), "z": round(metallicity, 3),
-    }.items()))
-    return hashlib.sha256(payload.encode()).hexdigest()[:16]
+def cache_path(planet_id: str) -> Path:
+    """Keyed by planet id, not by a hash of its Archive parameters: a hash orphaned every
+    committed spectrum the first time the Archive revised a mass or the metallicity relation
+    changed, silently dropping every planet back to parametric."""
+    return SPECTRA_CACHE_DIR / f"picaso_{planet_id}.npz"
 
 
 def _load(cache_file: Path) -> PicasoProvider:
     d = np.load(cache_file)
-    return PicasoProvider(d["wl_nm"], d["albedo"])
+    return PicasoProvider(d["wl_nm"], d["albedo"], float(d["metallicity"]))
 
 
 def _try_generate(cache_file: Path, *, eqt, radius, mass, teff, metallicity, semi_major) -> bool:
@@ -84,19 +87,19 @@ def make_picaso(
     teff_k: float,
     metallicity: float,
     semi_major_axis_au: float | None = None,
+    planet_id: str | None = None,
     **_ignored,
 ) -> PicasoProvider:
     """Factory for the router. Loads a cached PICASO spectrum, generating it via the isolated
     venv if configured. Raises ProviderUnavailable if unavailable."""
-    if radius_r_earth is None or mass_m_earth is None or equilibrium_temp_k is None:
-        raise ProviderUnavailable("PICASO needs radius, mass and equilibrium temperature.")
-
-    key = _cache_key(equilibrium_temp_k, radius_r_earth, mass_m_earth, teff_k, metallicity)
-    cache_file = SPECTRA_CACHE_DIR / f"picaso_{key}.npz"
-
+    if planet_id is None:
+        raise ProviderUnavailable("PICASO cache is keyed by planet id; none given.")
+    cache_file = cache_path(planet_id)
     if cache_file.exists():
         return _load(cache_file)
 
+    if radius_r_earth is None or mass_m_earth is None or equilibrium_temp_k is None:
+        raise ProviderUnavailable("PICASO needs radius, mass and equilibrium temperature.")
     if _try_generate(
         cache_file, eqt=equilibrium_temp_k, radius=radius_r_earth, mass=mass_m_earth,
         teff=teff_k, metallicity=metallicity, semi_major=semi_major_axis_au,

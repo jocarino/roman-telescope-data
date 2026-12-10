@@ -7,10 +7,7 @@ from __future__ import annotations
 
 import struct
 
-
-def _hex_to_rgb01(hexcode: str) -> tuple[float, float, float]:
-    h = hexcode.lstrip("#")
-    return tuple(int(h[i : i + 2], 16) / 255.0 for i in (0, 2, 4))  # type: ignore[return-value]
+from pipeline.palette.derive import _hex_to_rgb01
 
 
 def _color_block(name: str, hexcode: str) -> bytes:

@@ -27,7 +27,9 @@ def modelspace_ctx(rec: PlanetRecord) -> dict | None:
         return None
 
     params = rec.params
-    eq_temp_k = params.equilibrium_temp_k
+    # The temperature the colour was modelled at; differs from the Archive T_eq for young
+    # imaged giants whose T_eq is internal heat. Older releases lack it: use T_eq.
+    eq_temp_k = params.model_temp_k or params.equilibrium_temp_k
     if eq_temp_k is None or eq_temp_k <= 0:
         return None  # the whole distance axis is anchored on it; without it there is no track
 
@@ -42,11 +44,13 @@ def modelspace_ctx(rec: PlanetRecord) -> dict | None:
         radius_r_earth=params.radius_r_earth,
         mass_m_earth=params.mass_m_earth,
         metallicity=params.assumed_metallicity,
+        luminosity_lsun=rec.host_star.luminosity_lsun,
     )
     variants = what_if_variants(
         base_albedo=albedo,
         star_flux=star_flux,
         base_colour_xyz=rec.true_colour.xyz,
+        base_luminance_y=rec.true_colour.luminance_y,
         eq_temp_k=eq_temp_k,
         radius_r_earth=params.radius_r_earth,
         mass_m_earth=params.mass_m_earth,

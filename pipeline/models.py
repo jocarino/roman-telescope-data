@@ -173,6 +173,9 @@ class ParamSources(BaseModel):
 
 class PlanetParams(BaseModel):
     equilibrium_temp_k: float | None = None
+    # Temperature the model was run at. Differs from equilibrium_temp_k only for young imaged
+    # giants whose Archive T_eq is internal heat (catalog._model_temperature). None on old data.
+    model_temp_k: float | None = None
     radius_r_earth: float | None = None
     mass_m_earth: float | None = None
     semi_major_axis_au: float | None = None

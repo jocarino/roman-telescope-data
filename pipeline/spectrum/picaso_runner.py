@@ -14,15 +14,14 @@ Env vars (set before running):
     PYSYN_CDBS          -> any existing dir (we feed a blackbody star via filename, not CDBS)
 
 Usage (one planet):
-    .venv-picaso/bin/python -m pipeline.spectrum.picaso_runner \
+    .venv-picaso/bin/python pipeline/spectrum/picaso_runner.py \
         --eqt 1209 --radius 12.7 --mass 359 --teff 5052 --metallicity 1.0 \
-        --logg-star 4.5 --out data/cache/spectra/picaso_<key>.npz
+        --logg-star 4.5 --out data/picaso_spectra/picaso_hd-189733-b.npz
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
 
 import numpy as np
@@ -32,15 +31,6 @@ import numpy as np
 _OUT_LO_NM, _OUT_HI_NM, _OUT_STEP_NM = 350.0, 1000.0, 1.0
 
 _H, _C, _KB = 6.62607015e-34, 2.99792458e8, 1.380649e-23
-
-
-def cache_key(eqt: float, radius: float, mass: float, teff: float, metallicity: float) -> str:
-    """MUST match pipeline.spectrum.picaso_model._cache_key exactly."""
-    payload = repr(sorted({
-        "eqt": round(eqt, 1), "r": round(radius, 3), "m": round(mass, 2),
-        "teff": round(teff, 1), "z": round(metallicity, 3),
-    }.items()))
-    return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
 def _blackbody_starfile(teff: float, path: str) -> None:
@@ -90,8 +80,8 @@ def run(eqt, radius, mass, teff, metallicity, logg_star, semi_major, out) -> Non
     grid = np.arange(_OUT_LO_NM, _OUT_HI_NM + _OUT_STEP_NM / 2, _OUT_STEP_NM)
     resampled = np.interp(grid, wl_nm, albedo)
 
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    np.savez(out, wl_nm=grid, albedo=resampled)
+    # metallicity rides along so the main env records what was actually modelled.
+    np.savez(out, wl_nm=grid, albedo=resampled, metallicity=float(metallicity))
     if os.path.exists(starfile):
         os.remove(starfile)
     print(f"wrote {out}  (A(450)={resampled[100]:.3f} A(700)={resampled[350]:.3f})")
@@ -106,15 +96,11 @@ def main() -> None:
     ap.add_argument("--metallicity", type=float, default=1.0)
     ap.add_argument("--logg-star", type=float, default=4.5)
     ap.add_argument("--semi-major", type=float, default=0.05)
-    ap.add_argument("--out", type=str, default=None)
+    ap.add_argument("--out", type=str, required=True,
+                    help="data/picaso_spectra/picaso_<planet-id>.npz")
     args = ap.parse_args()
-    out = args.out or (
-        "data/cache/spectra/picaso_"
-        + cache_key(args.eqt, args.radius, args.mass, args.teff, args.metallicity)
-        + ".npz"
-    )
     run(args.eqt, args.radius, args.mass, args.teff, args.metallicity,
-        args.logg_star, args.semi_major, out)
+        args.logg_star, args.semi_major, args.out)
 
 
 if __name__ == "__main__":

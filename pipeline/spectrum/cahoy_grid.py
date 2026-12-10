@@ -142,14 +142,30 @@ def _nearest(points: list[_GridPoint], dist_au: float, metallicity: float) -> _G
     return min(points, key=cost)
 
 
+def sun_equivalent_au(semi_major_axis_au: float, luminosity_lsun: float | None) -> float:
+    """The distance from the SUN that gets the same starlight as this orbit: a / sqrt(L).
+
+    The grid's distances are Sun-relative, so this, not the raw orbit, is what picks a grid
+    point. A giant at 0.9 AU from a 0.002 L_sun M dwarf is ~65 K — a 10 AU world, not a
+    0.8 AU one. Unknown luminosity: the raw distance (the old behaviour)."""
+    if luminosity_lsun is None or luminosity_lsun <= 0:
+        return semi_major_axis_au
+    return semi_major_axis_au / luminosity_lsun**0.5
+
+
 def make_cahoy(
     *,
     semi_major_axis_au: float | None,
     metallicity: float,
+    luminosity_lsun: float | None = None,
     grid_dir: Path = CAHOY_GRID_DIR,
     **_ignored,
 ) -> CahoyProvider:
     """Factory for the router. Raises ProviderUnavailable if the grid is not installed."""
     points = _load_manifest(grid_dir)  # raises ProviderUnavailable if absent
-    dist = semi_major_axis_au if semi_major_axis_au is not None else 2.0
+    dist = (
+        sun_equivalent_au(semi_major_axis_au, luminosity_lsun)
+        if semi_major_axis_au is not None
+        else 2.0
+    )
     return CahoyProvider(_nearest(points, dist, metallicity))

@@ -54,7 +54,7 @@ from colour import XYZ_to_Lab, delta_E
 from pipeline.colour.cie import ColourResult, reflected_flux_to_colour
 from pipeline.config import GRID_NM
 from pipeline.spectrum.base import ProviderUnavailable
-from pipeline.spectrum.cahoy_grid import CAHOY_DISTANCES_AU, grid_albedo_at
+from pipeline.spectrum.cahoy_grid import CAHOY_DISTANCES_AU, grid_albedo_at, sun_equivalent_au
 from pipeline.spectrum.parametric import model_for
 
 # --- The distance axis -------------------------------------------------------------------
@@ -145,7 +145,7 @@ class WhatIfVariant:
     detail: str  # what was changed and what it means physically
     hex: str
     luminance_y: float
-    delta_e2000: float  # perceptual distance from the planet's published colour
+    delta_e2000: float  # perceptual distance from the published colour, at true brightness
 
 
 @dataclass(frozen=True)
@@ -229,6 +229,7 @@ def migration_track(
     radius_r_earth: float | None,
     mass_m_earth: float | None,
     metallicity: float | None = None,
+    luminosity_lsun: float | None = None,
 ) -> MigrationTrack:
     """Colour as the planet is dragged in and out of its orbit.
 
@@ -267,6 +268,7 @@ def migration_track(
             radius_r_earth=radius_r_earth,
             metallicity=metallicity,
             ratio_range=(ratios[0], ratios[-1]),
+            luminosity_lsun=luminosity_lsun,
         ),
     )
 
@@ -278,6 +280,7 @@ def cahoy_reference_points(
     radius_r_earth: float | None,
     metallicity: float | None,
     ratio_range: tuple[float, float],
+    luminosity_lsun: float | None = None,
 ) -> tuple[CahoyPoint, ...]:
     """The Cahoy et al. 2010 grid's own answer at its four native distances, lit by this
     planet's star. Reference marks for the slider, so the modelled track can be read against
@@ -286,9 +289,10 @@ def cahoy_reference_points(
     Empty for rocky worlds (the grid is Jupiter/Neptune-class only), for planets with no known
     orbit, and whenever the grid is not installed — never a broken build.
 
-    Note the grid is computed for a Sun-like host; its distances are used as published rather
-    than rescaled by this star's luminosity, matching how `pipeline.spectrum.cahoy_grid` picks
-    a grid point for the planet's own colour. The page says so.
+    The grid is computed for the Sun, so each of its distances is placed on this planet's
+    slider where it gets the same starlight (au * sqrt(L)) — the same Sun-equivalent rule
+    `pipeline.spectrum.cahoy_grid.sun_equivalent_au` uses to pick the planet's own grid point.
+    `au` stays the grid's published distance, which names the point.
     """
     if semi_major_axis_au is None or metallicity is None:
         return ()
@@ -302,7 +306,7 @@ def cahoy_reference_points(
             albedo = grid_albedo_at(GRID_NM, dist_au=au, metallicity=metallicity)
         except ProviderUnavailable:
             return ()
-        ratio = au / semi_major_axis_au
+        ratio = au / sun_equivalent_au(semi_major_axis_au, luminosity_lsun)
         points.append(
             CahoyPoint(
                 au=au,
@@ -314,11 +318,20 @@ def cahoy_reference_points(
     return tuple(points)
 
 
+def _true_lab(xyz_display: tuple[float, float, float], luminance_y: float) -> np.ndarray:
+    """Lab at the planet's TRUE brightness. A swatch's xyz is pinned to the display luminance,
+    so comparing those would score "clouds on" vs "clouds off" by hue alone and call a planet
+    that got three times brighter "barely different"."""
+    xyz = np.asarray(xyz_display, dtype=float)
+    return XYZ_to_Lab(xyz * (luminance_y / xyz[1]) if xyz[1] > 0 else xyz)
+
+
 def what_if_variants(
     *,
     base_albedo: np.ndarray,
     star_flux: np.ndarray,
     base_colour_xyz: tuple[float, float, float],
+    base_luminance_y: float,
     eq_temp_k: float,
     radius_r_earth: float | None,
     mass_m_earth: float | None,
@@ -334,7 +347,7 @@ def what_if_variants(
         eq_temp_k=eq_temp_k, radius_r_earth=radius_r_earth, mass_m_earth=mass_m_earth
     )
     base = np.clip(np.asarray(base_albedo, dtype=float), 0.0, 1.0)
-    base_lab = XYZ_to_Lab(np.array(base_colour_xyz))
+    base_lab = _true_lab(base_colour_xyz, base_luminance_y)
 
     specs: list[tuple[str, str, str, dict]] = [
         (
@@ -387,7 +400,13 @@ def what_if_variants(
                 hex=colour.hex,
                 luminance_y=round(colour.luminance_y, 5),
                 delta_e2000=round(
-                    float(delta_E(base_lab, XYZ_to_Lab(np.array(colour.xyz)), method="CIE 2000")),
+                    float(
+                        delta_E(
+                            base_lab,
+                            _true_lab(colour.xyz, colour.luminance_y),
+                            method="CIE 2000",
+                        )
+                    ),
                     1,
                 ),
             )

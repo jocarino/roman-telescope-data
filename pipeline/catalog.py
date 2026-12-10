@@ -206,12 +206,16 @@ def _to_input(rec: ArchiveRecord) -> PlanetInput:
 
     # The router picks the best available albedo engine (Cahoy / PICASO / parametric) and
     # reports which it used; with no grid/opacity data installed it returns parametric.
+    model_temp = _model_temperature(rec, eq_temp)
+    lum = luminosity_lsun(teff, rec.st_rad)
     model = choose_model(
-        equilibrium_temp_k=_model_temperature(rec, eq_temp),
+        equilibrium_temp_k=model_temp,
         radius_r_earth=rec.pl_rade,
         mass_m_earth=rec.pl_bmasse,
         semi_major_axis_au=rec.pl_orbsmax,
         teff_k=teff,
+        luminosity_lsun=lum,
+        planet_id=_slug(rec.pl_name),
     )
 
     host = HostStar(
@@ -219,7 +223,7 @@ def _to_input(rec: ArchiveRecord) -> PlanetInput:
         teff_k=teff,
         spectral_type=rec.st_spectype,
         radius_r_sun=rec.st_rad,
-        luminosity_lsun=luminosity_lsun(teff, rec.st_rad),
+        luminosity_lsun=lum,
     )
     # Per-field origin: a real Archive measurement, a value we computed, or an archetype
     # assumption. Cloud/metallicity/phase are always assumed (we hold no per-planet atmosphere
@@ -240,6 +244,7 @@ def _to_input(rec: ArchiveRecord) -> PlanetInput:
     )
     params = PlanetParams(
         equilibrium_temp_k=eq_temp,
+        model_temp_k=model_temp,
         radius_r_earth=rec.pl_rade,
         mass_m_earth=rec.pl_bmasse,
         semi_major_axis_au=rec.pl_orbsmax,

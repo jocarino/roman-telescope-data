@@ -160,3 +160,13 @@ def test_whatif_payload_carries_numbers_only():
 def test_payload_is_json_serialisable_for_every_planet_class(radius: float):
     ctx = modelspace_ctx(_record(params={"radius_r_earth": radius}))
     json.dumps(ctx)  # the template inlines this; a stray numpy scalar would raise here
+
+
+def test_track_is_anchored_on_the_modelled_temperature():
+    """Young imaged giants: Archive T_eq (internal heat, 1200 K) is not the temperature the
+    colour was modelled at (~45 K). The slider's home must be the modelled one; old releases
+    without the field still build on T_eq."""
+    hot = modelspace_ctx(_record(params={"equilibrium_temp_k": 1200.0, "model_temp_k": 45.0}))
+    assert hot["stops"]["t"][hot["home"]] == 45
+    old = modelspace_ctx(_record(params={"equilibrium_temp_k": 1200.0}))
+    assert old["stops"]["t"][old["home"]] == 1200

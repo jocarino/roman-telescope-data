@@ -56,8 +56,8 @@ of every known exoplanet, derived from physics."
 3. Compute reflected flux F(λ) = A(λ) × S(λ), where S(λ) is the star's spectrum.
 4. Convolve F(λ) with the CIE 1931 2° colour-matching functions → XYZ tristimulus.
 5. Normalise, convert XYZ → linear sRGB (standard 3×3 matrix), gamma-encode, clamp.
-6. Derive a palette from the base colour: lightness ramp (5 stops), plus accent
-   colours sampled from spectral features (e.g. the colour at the methane band edge).
+6. Derive a palette from the base colour: a lightness ramp (5 stops). (Spectral-feature
+   accent colours were planned but never shipped; the unused helper was removed.)
 
 Use the `colour-science` Python package for steps 4–5 (`colour.sd_to_XYZ`,
 `colour.XYZ_to_sRGB`) rather than hand-rolling the maths. Hand-rolled CIE Gaussian
