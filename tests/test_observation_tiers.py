@@ -9,10 +9,13 @@ kind. The tests below hold the two apart and pin the honesty wording that depend
 from functools import lru_cache
 from pathlib import Path
 
+import pytest
+
 from pipeline.models import PlanetsFile
 from web.build import _index_entry, _load_roman_ids, _observation_tier
 
 PLANETS_JSON = Path("data/planets.json")
+pytestmark = pytest.mark.skipif(not PLANETS_JSON.exists(), reason="needs a fetched data release")
 
 
 @lru_cache(maxsize=1)

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import colorsys
+import html as html_lib
 import json
 import os
 import re
@@ -607,6 +608,21 @@ def save_state(state: dict) -> None:
     cutoff = (datetime.now(UTC) - timedelta(days=120)).isoformat()
     state["seen"] = {k: v for k, v in state["seen"].items() if v >= cutoff}
     STATE_FILE.write_text(json.dumps(state, indent=1, sort_keys=True))
+
+
+def advance_state(state: dict, items: list[Item], kept: list[Item], shown: list[Item],
+                  now: datetime) -> None:
+    """Mark everything polled as seen except what passed the filters but was not shown (over
+    the per-run cap, or a failed send), so that comes back next run instead of vanishing."""
+    held = {i.uid for i in kept} - {i.uid for i in shown}
+    for it in items:
+        if it.uid not in held:
+            state["seen"][it.uid] = now.isoformat()
+    for it in shown:
+        for p in it.planets:
+            state["planet_last_surfaced"][p] = now.isoformat()
+    state["last_poll"] = now.isoformat()
+    save_state(state)
 
 
 # --------------------------------------------------------------------------
@@ -1295,8 +1311,11 @@ class Telegram:
     def message(self, html: str) -> dict:
         # Telegram hard-caps a message at 4096 characters. Truncate rather than split: the
         # alert is a summary by design and the whole thing is attached as a file anyway.
-        if len(html) > TELEGRAM_LIMIT:
-            html = html[: TELEGRAM_LIMIT - 40] + "\n… (truncated; see attachment)"
+        # The limit is on rendered text, and cutting the markup could split a tag or an entity,
+        # which Telegram rejects outright. So an over-long message is sent as plain text.
+        if not alert_fits(html):
+            plain = html_lib.unescape(re.sub(r"<[^>]+>", "", html))
+            html = _esc(plain[: TELEGRAM_LIMIT - 20]) + "\n… (truncated)"
         body = urllib.parse.urlencode({
             "chat_id": self.chat_id, "text": html, "parse_mode": "HTML",
             "disable_web_page_preview": "true",
@@ -1642,12 +1661,13 @@ def _alert_scaffolds(rec: dict, base: str, pb: Playbook) -> list[str]:
 
 def alert_fits(text: str) -> bool:
     """Telegram counts the RENDERED text, so strip the markup before measuring."""
-    return len(re.sub(r"<[^>]+>", "", text)) <= TELEGRAM_LIMIT
+    return len(html_lib.unescape(re.sub(r"<[^>]+>", "", text))) <= TELEGRAM_LIMIT
 
 
 def notify_items(tg: Telegram, surfaced: list[Item], catalogue: Catalogue, base: str,
                  *, now: datetime, attach: bool = True,
-                 playbook: Playbook | None = None, full: bool = False) -> int:
+                 playbook: Playbook | None = None, full: bool = False,
+                 delivered: list[Item] | None = None) -> int:
     """One message per ACT NOW item, one digest for the preprints. No attachment by default.
 
     The attachment is gone because it stopped earning its place: once the briefing fitted in a
@@ -1678,10 +1698,14 @@ def notify_items(tg: Telegram, surfaced: list[Item], catalogue: Catalogue, base:
                        else "The alert overflowed Telegram's limit — full briefing attached.")
             tg.document(fname, f"```\n{body}\n```\n", caption=caption)
         sent += 1
+        if delivered is not None:
+            delivered.append(it)
 
     if stock:
         tg.message(digest_text(stock, catalogue, now=now))
         sent += 1
+        if delivered is not None:
+            delivered.extend(stock)
     return sent
 
 
@@ -1836,10 +1860,10 @@ def cmd_poll(args: argparse.Namespace) -> None:
         overflow = REPO / "data" / "cache" / "newswatch-overflow.json"
         overflow.write_text(json.dumps(
             [{"title": i.title, "link": i.link, "feed": i.feed.id, "score": i.score,
-              "planets": i.planets} for i in kept[len(surfaced):]], indent=1))
+              "planets": i.planets} for i in kept if i not in surfaced], indent=1))
         print(f"the other {len(kept) - len(surfaced)} went to "
-              f"{overflow.relative_to(REPO)} (a silent cap would read as 'nothing else "
-              f"happened', which is a lie)")
+              f"{overflow.relative_to(REPO)} and stay unseen, so they come back next run "
+              f"(a silent cap would read as 'nothing else happened', which is a lie)")
     print()
 
     misses = [p for i in kept for p in i.planets if p not in catalogue]
@@ -1877,8 +1901,16 @@ def cmd_poll(args: argparse.Namespace) -> None:
                 "than no notifier — you would trust it and hear nothing."
             )
         if surfaced:
-            n = notify_items(tg, surfaced, catalogue, args.base_url, now=now,
-                             attach=args.attach_full, playbook=playbook, full=True)
+            delivered: list[Item] = []
+            try:
+                n = notify_items(tg, surfaced, catalogue, args.base_url, now=now,
+                                 attach=args.attach_full, playbook=playbook, full=True,
+                                 delivered=delivered)
+            except Exception:
+                # Record what did go out, so the next run neither repeats it nor drops the rest.
+                if not args.dry_run:
+                    advance_state(state, items, kept, delivered, now)
+                raise
             state["last_alert"] = now.isoformat()
             print(f"Sent {n} message(s) to Telegram.")
         else:
@@ -1890,13 +1922,7 @@ def cmd_poll(args: argparse.Namespace) -> None:
             print("Nothing to alert. No message sent.")
 
     if not args.dry_run:
-        for it in items:
-            state["seen"][it.uid] = now.isoformat()
-        for it in surfaced:
-            for p in it.planets:
-                state["planet_last_surfaced"][p] = now.isoformat()
-        state["last_poll"] = now.isoformat()
-        save_state(state)
+        advance_state(state, items, kept, surfaced, now)
         path = log_path(Path(args.log) if args.log else None)
         append_log(path, surfaced, catalogue)
         print(f"Logged {len(surfaced)} to {path}")

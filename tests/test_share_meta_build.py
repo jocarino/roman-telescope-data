@@ -52,6 +52,14 @@ def _site(tmp_root: str = "") -> Path:
 
 
 @lru_cache(maxsize=1)
+def _catalogue():
+    """The full release, validated once for the three whole-catalogue tests (~1.2 s each)."""
+    from pipeline.models import PlanetsFile
+
+    return PlanetsFile.model_validate_json(PLANETS_JSON.read_text())
+
+
+@lru_cache(maxsize=1)
 def _pages() -> tuple[tuple[Path, str], ...]:
     root = _site()
     return tuple(
@@ -312,10 +320,9 @@ def test_descriptions_are_unique_across_the_whole_catalogue():
     exactly what a search engine reads as a thin, templated site."""
     import collections
 
-    from pipeline.models import PlanetsFile
     from web.meta import planet_description
 
-    doc = PlanetsFile.model_validate_json(PLANETS_JSON.read_text())
+    doc = _catalogue()
     counts = collections.Counter(planet_description(r) for r in doc.planets)
     dupes = [d for d, n in counts.items() if n > 1]
     assert not dupes, f"{len(dupes)} duplicated descriptions, e.g. {dupes[:1]}"
@@ -331,9 +338,7 @@ def test_every_shipped_record_clears_the_worth_indexing_bar():
     This is the tripwire that keeps that decision true: if a catalogue refresh ever weakens
     the gate and filler records arrive, this goes red and the noindex question reopens —
     PageMeta already carries `noindex` / `in_sitemap` for exactly that day."""
-    from pipeline.models import PlanetsFile
-
-    doc = PlanetsFile.model_validate_json(PLANETS_JSON.read_text())
+    doc = _catalogue()
     thin = [
         r.id
         for r in doc.planets
@@ -350,10 +355,9 @@ def test_every_shipped_record_clears_the_worth_indexing_bar():
 
 
 def test_every_planet_description_fits_an_unfurl():
-    from pipeline.models import PlanetsFile
     from web.meta import planet_description
 
-    doc = PlanetsFile.model_validate_json(PLANETS_JSON.read_text())
+    doc = _catalogue()
     worst = max(doc.planets, key=lambda r: len(planet_description(r)))
     assert len(planet_description(worst)) <= 300, worst.name
 

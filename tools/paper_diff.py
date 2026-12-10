@@ -297,8 +297,9 @@ def _extract_via_cli(abstract: str, title: str, model: str,
         + _USER_PROMPT.format(title=title, abstract=abstract)
     )
     try:
+        # No tools and no MCP: the abstract is untrusted text, so the model may only answer.
         proc = subprocess.run(  # noqa: S603 — fixed binary, prompt on stdin
-            [binary, "-p", "--model", model],
+            [binary, "-p", "--model", model, "--tools", "", "--strict-mcp-config"],
             input=prompt, capture_output=True, text=True, timeout=timeout, check=False,
         )
     except (OSError, subprocess.SubprocessError):
@@ -333,7 +334,7 @@ def extract(abstract: str, *, title: str = "", model: str = MODEL,
             backend: str | None = None) -> Extraction | None:
     """Quote the stated parameters out of an abstract. None on refusal or missing credentials."""
     if choose_backend(backend) == "cli":
-        return _extract_via_cli(abstract, title, model)
+        return keep_verbatim(_extract_via_cli(abstract, title, model), f"{title} {abstract}")
 
     import anthropic  # imported here so the stdlib-only poll path never needs the SDK
 
@@ -366,7 +367,21 @@ def extract(abstract: str, *, title: str = "", model: str = MODEL,
         return None
     if response.stop_reason == "refusal":
         return None
-    return response.parsed_output
+    return keep_verbatim(response.parsed_output, f"{title} {abstract}")
+
+
+def _squash(text: str) -> str:
+    return " ".join(text.split())
+
+
+def keep_verbatim(extraction: Extraction | None, source: str) -> Extraction | None:
+    """Drop any quote whose sentence is not in the source text. The prompt says "verbatim"; this
+    is what makes it true, so an invented sentence can never reach an alert as the paper's."""
+    if extraction is None:
+        return None
+    haystack = _squash(source)
+    extraction.quotes = [q for q in extraction.quotes if _squash(q.sentence) in haystack]
+    return extraction
 
 
 def diff_paper(story_url: str, ours: dict[str, float | None],

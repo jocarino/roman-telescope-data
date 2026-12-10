@@ -259,3 +259,16 @@ def test_exit_status_is_one_when_an_error_survives(catalogue, tmp_path, capsys):
     code = factcheck.main([str(doc), "--data", "/nonexistent.json"])
     capsys.readouterr()
     assert code == 1
+
+
+def test_a_run_without_the_pipeline_fails_instead_of_passing_clean(tmp_path, capsys, monkeypatch):
+    """Under bare python3 the colour check used to stand down silently: "TrES-2 b is
+    near-black" came back with 0 errors. A crippled run must say so and exit non-zero."""
+    data = tmp_path / "planets.json"
+    data.write_text(json.dumps({"planets": [_record("TrES-2 b", "#2fa1ff", [47, 161, 255])]}))
+    doc = tmp_path / "draft.md"
+    doc.write_text("TrES-2 b is near-black.")
+    monkeypatch.setitem(sys.modules, "pipeline.colour.family", None)  # makes the import fail
+    code = factcheck.main([str(doc), "--data", str(data)])
+    assert code == 1
+    assert "colour claims are NOT checked" in capsys.readouterr().out
