@@ -36,12 +36,12 @@
 
   window.skyInit = function (cfg) {
     var hosts = [];        // [{name, ra, dec, vmag, planets:[{id,name,hex}], alt, az, vis}]
-    var lat = parseFloat(localStorage.getItem("skyLat") || "40");
-    var lon = localStorage.getItem("skyLon") != null ? parseFloat(localStorage.getItem("skyLon")) : null;
-    var mag = localStorage.getItem("skyMag") || "eye";
+    var lat = parseFloat(ExoStore.get("skyLat") || ExoSky.defaultLat());
+    var lon = ExoStore.get("skyLon") != null ? parseFloat(ExoStore.get("skyLon")) : null;
+    var mag = ExoStore.get("skyMag") || "eye";
     // "out" (default): the sky as you face it, flat horizon, only what's observable.
     // "map": the whole celestial sphere with the horizon curved across it.
-    var view = localStorage.getItem("skyView") || "out";
+    var view = ExoStore.get("skyView") || "out";
     // A stored longitude means a past "use my location" — show the button as located on
     // load, or a refresh looks like the location was forgotten (it wasn't).
     var geoState = lon != null ? "ok" : "";
@@ -105,7 +105,7 @@
       }
       render();
       // The sky turns 0.25° per minute; keep the page honest while it sits open.
-      setInterval(render, 60000);
+      setInterval(function () { if (!document.hidden) render(); }, 60000);
     });
 
     // ── state → DOM ───────────────────────────────────────────────────────
@@ -196,7 +196,7 @@
       // The one line that always shows: which star, where to look, what it takes. Everything
       // else is the detail — open on desktop, behind the ℹ on a phone.
       $("skp-focus-lead").innerHTML =
-        '<span class="skp-focus-star">' + focus.name + "</span> · " +
+        '<span class="skp-focus-star">' + exoEsc(focus.name) + "</span> · " +
         (focus.alt > 0
           ? Math.round(focus.alt) + "° up, facing " + ExoSky.compass(focus.az)
           : "below your horizon now") + " · " +
@@ -205,7 +205,7 @@
       $("skp-focus-body").innerHTML =
         "<p>" + where + "</p><p>" + gear + "</p>" +
         "<p>What you could ever see is the star itself — no exoplanet is visible to the eye " +
-        "through any telescope. " + focus.name + " carries " + focus.planets.length +
+        "through any telescope. " + exoEsc(focus.name) + " carries " + focus.planets.length +
         (focus.planets.length === 1 ? " known world" : " known worlds") + ":</p>" +
         worldChips(focus);
     }
@@ -269,21 +269,11 @@
       drawSpot();
     }
 
-    // Horizon line + ground polygon + label position for the current lat/lon, in SVG units.
+    // Horizon line + ground polygon for the current lat/lon, in SVG units. The linear RA map
+    // (not xOf, which wraps 360° onto the right edge) keeps the first sample on the left edge.
     function horizonGeom() {
-      var phi = Math.abs(lat) < 0.5 ? (lat < 0 ? -0.5 : 0.5) : lat;
-      var lst = ExoSky.lstDeg(lon);
-      var pts = "";
-      for (var ra = 360; ra >= 0; ra -= 2) {
-        pts += xOf(ra === 360 ? 359.999 : ra).toFixed(1) + "," +
-          yOf(ExoSky.horizonDec(phi, lst, ra)).toFixed(1) + " ";
-      }
-      pts = pts.replace(/^([\d.]+),/, X0 + ",");  // pin the first sample to the exact left edge
-      var edge = phi > 0 ? Y1 : Y0;
-      return {
-        line: pts.trim(),
-        floor: pts + X1 + "," + edge + " " + X0 + "," + edge,
-      };
+      return ExoSky.horizon(lat, lon, function (ra) { return X0 + (1 - ra / 360) * (X1 - X0); },
+        yOf, X0, X1, Y0, Y1);
     }
 
     // Cheap per-drag update: move only the horizon line and ground shading in place, leaving
@@ -541,14 +531,23 @@
     function worldChips(h) {
       return '<span class="skp-worlds">' + h.planets.map(function (p) {
         return '<a class="skp-world" href="/planet/' + p.id + '">' +
-          '<span class="sw" style="background:' + p.hex + '"></span>' + p.name + "</a>";
+          '<span class="sw" style="background:' + p.hex + '"></span>' + exoEsc(p.name) + "</a>";
       }).join("") + "</span>";
     }
 
     function rowHtml(h) {
       return '<div class="skp-row"><span class="skp-star">' +
         (h.vmag <= 6.5 ? '<span class="skp-eye" title="Naked-eye star">◉ </span>' : "") +
-        h.name + '</span><span class="skp-meta">' + starMeta(h) + "</span>" + worldChips(h) + "</div>";
+        exoEsc(h.name) + '</span><span class="skp-meta">' + starMeta(h) + "</span>" + worldChips(h) + "</div>";
+    }
+
+    // Swap a list's content in as ONE node, built while detached. Alpine's MutationObserver
+    // checks every added top-level node against the others, so ~3k sibling rows cost over half
+    // a second per rebuild (the Telescope list, re-rendered every minute) — one wrapper costs ~0.
+    function setRows(el, html) {
+      var d = document.createElement("div");
+      d.innerHTML = html;
+      el.replaceChildren(d);
     }
 
     function drawList(vis) {
@@ -558,10 +557,10 @@
         : vis.length + " of " + hosts.length + " stars";
       $("skp-list-title").textContent =
         "Visible " + MAG_NAME[mag].replace("to the ", "") + " · " + count;
-      $("skp-list").innerHTML = vis.length
+      setRows($("skp-list"), vis.length
         ? vis.map(rowHtml).join("")
         : '<p class="skp-empty">Nothing above your horizon passes this filter right now — ' +
-          "try a wider one, or check back in a few hours (the sky turns 15° per hour).</p>";
+          "try a wider one, or check back in a few hours (the sky turns 15° per hour).</p>");
     }
 
     function drawSpot() {
@@ -570,7 +569,7 @@
       panel.hidden = false;
       $("skp-spot-title").textContent = "At that spot · " + selected.length +
         (selected.length === 1 ? " star" : " stars");
-      $("skp-spot").innerHTML = selected.map(rowHtml).join("");
+      setRows($("skp-spot"), selected.map(rowHtml).join(""));
     }
 
     // ── interactions ──────────────────────────────────────────────────────
@@ -584,13 +583,13 @@
       var rows = h.planets.slice(0, 5).map(function (p) {
         var sw = '<span class="ct-sw" style="background:' + p.hex + '"></span>';
         return linked
-          ? '<a class="ct-world" href="/planet/' + p.id + '">' + sw + p.name + "</a>"
-          : sw + p.name;
+          ? '<a class="ct-world" href="/planet/' + p.id + '">' + sw + exoEsc(p.name) + "</a>"
+          : sw + exoEsc(p.name);
       });
       if (h.planets.length > 5) {
         rows.push('<span class="ct-dim">… and ' + (h.planets.length - 5) + " more</span>");
       }
-      return "<b>" + h.name + "</b><br><span class='ct-dim'>" + starMeta(h) + "</span><br>" +
+      return "<b>" + exoEsc(h.name) + "</b><br><span class='ct-dim'>" + starMeta(h) + "</span><br>" +
         rows.join("<br>");
     }
 
@@ -698,7 +697,7 @@
     $("skp-lat").addEventListener("input", function () {
       lat = +this.value;
       if (geoState === "ok") { geoState = ""; updateGeoBtn(); }
-      localStorage.setItem("skyLat", String(lat));
+      ExoStore.set("skyLat", String(lat));
       // Instant feedback (label + horizon curve); the expensive dot/list rebuild waits
       // until the slider has rested for a beat.
       updateHorizonOnly();
@@ -708,7 +707,7 @@
     document.querySelectorAll(".skp-mag-btn[data-mag]").forEach(function (b) {
       b.addEventListener("click", function () {
         mag = b.dataset.mag;
-        localStorage.setItem("skyMag", mag);
+        ExoStore.set("skyMag", mag);
         selected = null;
         focusBand = null;   // they set the band themselves now; stop claiming we did
         render();
@@ -718,7 +717,7 @@
     function setView(next) {
       if (next === view) return;
       view = next;
-      localStorage.setItem("skyView", view);
+      ExoStore.set("skyView", view);
       selected = null;
       vb = null;  // re-fit and re-centre for the new projection
       // Their choice now outranks the deep link's — but keep pointing at the star, in the
@@ -768,8 +767,8 @@
         function (pos) {
           lat = Math.max(-65, Math.min(65, Math.round(pos.coords.latitude)));
           lon = pos.coords.longitude;
-          localStorage.setItem("skyLat", String(lat));
-          localStorage.setItem("skyLon", String(lon));
+          ExoStore.set("skyLat", String(lat));
+          ExoStore.set("skyLon", String(lon));
           geoState = "ok"; updateGeoBtn();
           // A real position can move the focused star across the horizon — re-decide the
           // view now that "your sky" means the actual one.
@@ -789,9 +788,9 @@
     var modal = $("skp-modal");
     function closeModal() {
       modal.hidden = true;
-      localStorage.setItem("skyGeoAsked", "1");
+      ExoStore.set("skyGeoAsked", "1");
     }
-    if (modal && !geoBtn.hidden && lon == null && !localStorage.getItem("skyGeoAsked")) {
+    if (modal && !geoBtn.hidden && lon == null && !ExoStore.get("skyGeoAsked")) {
       modal.hidden = false;
       $("skp-modal-yes").addEventListener("click", function () { closeModal(); locate(); });
       $("skp-modal-no").addEventListener("click", closeModal);

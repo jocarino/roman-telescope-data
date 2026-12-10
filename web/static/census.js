@@ -43,7 +43,7 @@
   }
   function hideTip() { TIP.style.display = "none"; }
   function tipHtml(p, extra) {
-    return '<span class="ct-sw" style="background:' + p.hex + '"></span><b>' + p.name +
+    return '<span class="ct-sw" style="background:' + p.hex + '"></span><b>' + exoEsc(p.name) +
       "</b><br><span class=\"ct-dim\">" + p.hex + (extra ? " · " + extra : "") + "</span>";
   }
 

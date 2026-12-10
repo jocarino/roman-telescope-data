@@ -9,6 +9,23 @@ const NAME_COLLATOR = new Intl.Collator();
 // dots, plus signs. Stripped from both sides so "trappist 1" finds TRAPPIST-1.
 const NON_ALNUM = /[^a-z0-9]+/g;
 
+// localStorage that never throws. With cookies/site data blocked, merely touching
+// `localStorage` raises SecurityError — which used to abort the gallery component outright
+// (0 cards). Every pref here is a convenience, so a blocked store just reads as empty.
+const ExoStore = window.ExoStore = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* blocked or full */ } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { /* blocked */ } },
+};
+
+// Escape text for markup built as a string. Planet and star names arrive from the Archive via
+// an automatically merged data release, so none of them is trusted to be plain text.
+window.exoEsc = function (text) {
+  const d = document.createElement("div");
+  d.textContent = text == null ? "" : text;
+  return d.innerHTML;
+};
+
 // Random-planet jump, shared by the gallery button, the detail-page button and the R key.
 // `pool` is the list to roll over (e.g. the gallery's filtered results); falls back to the
 // full index. Never lands on the planet already on screen (unless it's the only one).
@@ -53,6 +70,30 @@ window.ExoSky = {
   horizonDec(latDeg, lstDeg, raDeg) {
     const r = Math.PI / 180;
     return Math.atan(-Math.cos((lstDeg - raDeg) * r) / Math.tan(latDeg * r)) / r;
+  },
+  // The horizon on an RA/Dec chart as SVG points, right now: `line` is the curve, `floor` the
+  // ground polygon closed along the edge holding the pole you can never see (bottom edge y1
+  // for a northern observer, top edge y0 for a southern one). x(ra)/y(dec) map to chart units.
+  horizon(latDeg, lon, x, y, x0, x1, y0, y1) {
+    // At exactly 0° the horizon is a vertical wall in RA; 0.5° draws the same picture
+    // without dividing by tan(0).
+    const phi = Math.abs(latDeg) < 0.5 ? (latDeg < 0 ? -0.5 : 0.5) : latDeg;
+    const lst = this.lstDeg(lon);
+    let pts = "";
+    for (let ra = 360; ra >= 0; ra -= 2) {
+      pts += x(ra).toFixed(1) + "," + y(this.horizonDec(phi, lst, ra)).toFixed(1) + " ";
+    }
+    const edge = phi > 0 ? y1 : y0;
+    return { line: pts.trim(), floor: pts + x1.toFixed(1) + "," + edge + " " + x0.toFixed(1) + "," + edge };
+  },
+  // Best-guess starting latitude from the browser's timezone name — just a friendlier
+  // default for the slider; the visitor corrects it with one drag. Falls back to 40° N.
+  // Shared by /sky and the planet page's horizon overlay so both open on the same sky.
+  defaultLat() {
+    let tz = "";
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { /* old browsers */ }
+    return /Australia|Auckland|Johannesburg|Santiago|Buenos_Aires|Sao_Paulo|Lima|Harare|Nairobi/.test(tz)
+      ? -30 : 40;
   },
 };
 
@@ -160,6 +201,24 @@ document.addEventListener("keydown", (e) => {
 
 document.addEventListener("alpine:init", () => {
 
+  // Colour families and planet types, shared by the gallery and the compare picker.
+  const FAMILY_META = {
+    teal: { n: "Teal", c: "#2fb8b8" }, azure: { n: "Azure", c: "#3ea5ff" },
+    blue: { n: "Blue", c: "#4a7fd0" }, periwinkle: { n: "Periwinkle", c: "#aab6e6" },
+    green: { n: "Green", c: "#4caf6a" }, gold: { n: "Gold", c: "#d9b44a" },
+    orange: { n: "Orange", c: "#e08a3c" }, red: { n: "Red", c: "#d0503c" },
+    pink: { n: "Pink", c: "#d06a9c" }, violet: { n: "Violet", c: "#9a7fd0" },
+    brown: { n: "Brown", c: "#8a6a4a" },
+    grey: { n: "Grey", c: "#9aa0ac" }, white: { n: "White", c: "#dfe3ea" },
+    dark: { n: "Dark", c: "#3a3f4a" },
+  };
+  const FAMILY_ORDER = ["teal", "azure", "blue", "periwinkle", "green", "gold", "orange", "red",
+    "pink", "violet", "brown", "grey", "white", "dark"];
+  const TYPE_LABELS = {
+    rocky: "Rocky", "super-earth": "Super-Earth", neptune: "Neptune-like",
+    "gas-giant": "Gas giant", "hot-jupiter": "Hot Jupiter", unknown: "Unknown",
+  };
+
   // Gallery: search / filter / sort over a fetched index (window.PLANETS). Cards are rendered
   // incrementally in JS and their planet is drawn only when scrolled into view, so the grid
   // scales to thousands of planets without a heavy server-rendered DOM or an inlined index.
@@ -222,11 +281,7 @@ document.addEventListener("alpine:init", () => {
     // Roman's coronagraph shortlist. Its own filter, NOT a "how real" tier: being a target
     // says where the telescope can point, nothing whatsoever about how the colour was derived.
     romanLabels: { all: "Any", yes: "On Roman's list" },
-    typeLabels: {
-      all: "All types", rocky: "Rocky", "super-earth": "Super-Earth",
-      neptune: "Neptune-like", "gas-giant": "Gas giant", "hot-jupiter": "Hot Jupiter",
-      unknown: "Unknown",
-    },
+    typeLabels: { all: "All types", ...TYPE_LABELS },
     // Habitable-zone lens. "water" is the headline case — the orbit is in the zone AND the
     // planet is small enough to have a surface. The others split the rest honestly rather
     // than hiding it: a giant at the right distance is a real, different answer.
@@ -259,23 +314,14 @@ document.addEventListener("alpine:init", () => {
     // Colour exploration: a family-chip filter + a "similar to this planet" perceptual sort.
     family: null,   // selected colour-family chip (e.g. "blue"), or null for all
     nearId: null,   // "similar colour to this planet" reference id, or null
-    familyMeta: {
-      teal: { n: "Teal", c: "#2fb8b8" }, azure: { n: "Azure", c: "#3ea5ff" },
-      blue: { n: "Blue", c: "#4a7fd0" }, periwinkle: { n: "Periwinkle", c: "#aab6e6" },
-      green: { n: "Green", c: "#4caf6a" }, gold: { n: "Gold", c: "#d9b44a" },
-      orange: { n: "Orange", c: "#e08a3c" }, red: { n: "Red", c: "#d0503c" },
-      pink: { n: "Pink", c: "#d06a9c" }, violet: { n: "Violet", c: "#9a7fd0" },
-      brown: { n: "Brown", c: "#8a6a4a" },
-      grey: { n: "Grey", c: "#9aa0ac" }, white: { n: "White", c: "#dfe3ea" },
-      dark: { n: "Dark", c: "#3a3f4a" },
-    },
-    familyOrder: ["teal", "azure", "blue", "periwinkle", "green", "gold", "orange", "red", "pink", "violet", "brown", "grey", "white", "dark"],
+    familyMeta: FAMILY_META,
+    familyOrder: FAMILY_ORDER,
     // Card render style: "smooth" (sphere) or "retro" (pixel). Persisted, default pixel.
-    style: localStorage.getItem("planetStyle") || "retro",
+    style: ExoStore.get("planetStyle") || "retro",
     // Render fidelity: "classic" (physics-honest) or "stylised" (restyled for looks). Global, persisted.
-    fidelity: localStorage.getItem("renderFidelity") || "classic",
+    fidelity: ExoStore.get("renderFidelity") || "classic",
     // Accent theme, persisted and applied site-wide via a data-attribute on <html>.
-    accent: localStorage.getItem("accent") || "tron",
+    accent: ExoStore.get("accent") || "tron",
     // Retro accent palettes (id must match CSS [data-accent] + .acc-<id>), hue-ordered.
     accents: [
       { id: "blue", name: "Cobalt" },
@@ -303,7 +349,7 @@ document.addEventListener("alpine:init", () => {
     openSec: (() => {
       const o = {};
       try {
-        const saved = JSON.parse(localStorage.getItem("menuSections") || "[]");
+        const saved = JSON.parse(ExoStore.get("menuSections") || "[]");
         if (Array.isArray(saved)) saved.forEach((k) => { o[k] = true; });
       } catch (e) { /* ignore */ }
       return o;
@@ -325,24 +371,22 @@ document.addEventListener("alpine:init", () => {
     },
     toggleSec(k) {
       this.openSec[k] = !this.openSec[k];
-      try {
-        localStorage.setItem("menuSections",
-          JSON.stringify(Object.keys(this.openSec).filter((s) => this.openSec[s])));
-      } catch (e) { /* ignore */ }
+      ExoStore.set("menuSections",
+        JSON.stringify(Object.keys(this.openSec).filter((s) => this.openSec[s])));
     },
     setAccent(a) {
       this.accent = a;
-      try { localStorage.setItem("accent", a); } catch (e) { /* ignore */ }
+      ExoStore.set("accent", a);
       document.documentElement.setAttribute("data-accent", a);
     },
     setStyle(s) {
       this.style = s;
-      try { localStorage.setItem("planetStyle", s); } catch (e) { /* ignore */ }
+      ExoStore.set("planetStyle", s);
       this._redrawAll();
     },
     setFidelity(f) {
       this.fidelity = f;
-      try { localStorage.setItem("renderFidelity", f); } catch (e) { /* ignore */ }
+      ExoStore.set("renderFidelity", f);
       this._redrawAll();
     },
     // Clicking either side of a two-state toggle flips it — including the already-active side.
@@ -449,10 +493,8 @@ document.addEventListener("alpine:init", () => {
         if (this._sessionOnly.includes(k)) return;
         if (this[k] !== this._filterDefaults[k]) out[k] = this[k];
       });
-      try {
-        if (Object.keys(out).length) localStorage.setItem("galleryFilters", JSON.stringify(out));
-        else localStorage.removeItem("galleryFilters");
-      } catch (e) { /* ignore */ }
+      if (Object.keys(out).length) ExoStore.set("galleryFilters", JSON.stringify(out));
+      else ExoStore.del("galleryFilters");
     },
     // ---- Share the view ----
     // Which filter lives under which query parameter. The names are the ones the site has
@@ -515,7 +557,7 @@ document.addEventListener("alpine:init", () => {
     // whatever happened to be on screen last time.
     _restoreFilters() {
       let saved = null;
-      try { saved = JSON.parse(localStorage.getItem("galleryFilters") || "null"); }
+      try { saved = JSON.parse(ExoStore.get("galleryFilters") || "null"); }
       catch (e) { return; }
       if (!saved || typeof saved !== "object") return;
       const ok = this._validators();
@@ -550,8 +592,19 @@ document.addEventListener("alpine:init", () => {
       // nears the viewport instead of us re-scanning the grid on every scroll frame — that old
       // pass walked every card appended so far, so scrolling got steadily more expensive the
       // deeper you went. rootMargin keeps the one-screen lead-in the scan used to have.
+      // A card that drifts out of range gives its pixels back (a 0x0 canvas holds no bitmap;
+      // CSS keeps its size) and is redrawn on return. Otherwise every card ever scrolled past
+      // keeps its bitmap — ~0.9 MB each in the smooth style, past iOS Safari's canvas budget
+      // after a few hundred cards, at which point new cards render blank.
       this._drawIO = new IntersectionObserver((entries) => {
-        entries.forEach((e) => { if (e.isIntersecting) this._draw(e.target); });
+        entries.forEach((e) => {
+          const cv = e.target;
+          if (e.isIntersecting) this._draw(cv);
+          else if (cv.dataset.drawn && !cv.__spin) {
+            cv.width = cv.height = 0;
+            cv.removeAttribute("data-drawn");
+          }
+        });
       }, { rootMargin: "100% 0px" });
 
       // Any filter/sort change re-renders the grid from the top, and is remembered.
@@ -676,12 +729,11 @@ document.addEventListener("alpine:init", () => {
       if (this._drawIO) fresh.forEach((cv) => this._drawIO.observe(cv));
       this._drawNew(fresh);
     },
-    // Draw one card's planet, once. A drawn card stops being observed.
+    // Draw one card's planet, unless it already shows. Cards stay observed (see _drawIO).
     _draw(cv) {
       if (cv.dataset.drawn || !window.PlanetRender) return;
       this._drawCanvas(cv);
       cv.dataset.drawn = "1";
-      if (this._drawIO) this._drawIO.unobserve(cv);
     },
     // Paint the cards of a freshly appended batch that already sit in view. The observer would
     // get to them a beat later, which is fine while scrolling but would show one frame of empty
@@ -797,14 +849,13 @@ document.addEventListener("alpine:init", () => {
     },
     _redrawAll() {
       if (!this.$refs.grid) return;
-      // Style/fidelity changed: every card is stale. Repaint what's on screen right away, and
-      // hand the rest back to the observer so they redraw if they're scrolled to again.
+      // Style/fidelity changed: every card is stale. Repaint what's on screen right away; the
+      // rest are still observed and redraw if they're scrolled to again.
       const pad = window.innerHeight;
       this.$refs.grid.querySelectorAll(".card-planet").forEach((cv) => {
         cv.removeAttribute("data-drawn");
         const r = cv.getBoundingClientRect();
         if (r.bottom > -pad && r.top < window.innerHeight + pad) this._draw(cv);
-        else if (this._drawIO) this._drawIO.observe(cv);
       });
     },
     // Colour families actually present in the data, in canonical order, with a swatch + label.
@@ -1171,16 +1222,8 @@ document.addEventListener("alpine:init", () => {
     aId: null, bId: null,
     // Planet-browser state (the pop-over used to pick a planet for a slot).
     pickerOpen: false, pickerSlot: null, pq: "", pfam: null, ptypeF: "all",
-    familyMetaC: {
-      teal: { n: "Teal", c: "#2fb8b8" }, azure: { n: "Azure", c: "#3ea5ff" },
-      blue: { n: "Blue", c: "#4a7fd0" }, periwinkle: { n: "Periwinkle", c: "#aab6e6" },
-      green: { n: "Green", c: "#4caf6a" }, gold: { n: "Gold", c: "#d9b44a" },
-      orange: { n: "Orange", c: "#e08a3c" }, red: { n: "Red", c: "#d0503c" },
-      pink: { n: "Pink", c: "#d06a9c" }, violet: { n: "Violet", c: "#9a7fd0" },
-      brown: { n: "Brown", c: "#8a6a4a" }, grey: { n: "Grey", c: "#9aa0ac" },
-      white: { n: "White", c: "#dfe3ea" }, dark: { n: "Dark", c: "#3a3f4a" },
-    },
-    familyOrderC: ["teal", "azure", "blue", "periwinkle", "green", "gold", "orange", "red", "pink", "violet", "brown", "grey", "white", "dark"],
+    picks: [],   // the picker's filtered list, recomputed once per change (see _pick)
+    _pqT: 0,
     async init() {
       try {
         // The star and orbit numbers this table shows live in a companion file, so the pages
@@ -1190,9 +1233,14 @@ document.addEventListener("alpine:init", () => {
           fetch(this.indexUrl).then((r) => r.json()),
           this.extraUrl ? fetch(this.extraUrl).then((r) => r.json()).catch(() => null) : null,
         ]);
-        this.all = extra && extra.length === core.length
+        const all = extra && extra.length === core.length
           ? core.map((p, i) => Object.assign({}, p, extra[i]))
           : core;
+        // Sorted and search-keyed once here, so a keystroke in the picker only filters.
+        // Separator-blind, same as the gallery's box.
+        all.forEach((p) => { p._q = (p.name + " " + (p.host || "")).toLowerCase().replace(NON_ALNUM, ""); });
+        all.sort((x, y) => NAME_COLLATOR.compare(x.name, y.name));
+        this.all = all;
         this.all.forEach((p) => { this.byId[p.id] = p; });
       } catch (e) { /* leave empty */ }
       const u = new URLSearchParams(location.search);
@@ -1200,6 +1248,10 @@ document.addEventListener("alpine:init", () => {
       this.loaded = true;
       this.$watch("aId", () => this._render());
       this.$watch("bId", () => this._render());
+      this.$watch("pfam", () => this._pick());
+      this.$watch("ptypeF", () => this._pick());
+      // Typing is coalesced: each pass filters the whole catalogue and rebuilds the list.
+      this.$watch("pq", () => { clearTimeout(this._pqT); this._pqT = setTimeout(() => this._pick(), 120); });
       this.$nextTick(() => this._render());
     },
     a() { return this.byId[this.aId] || null; },
@@ -1214,6 +1266,7 @@ document.addEventListener("alpine:init", () => {
     openPicker(slot) {
       this.pickerSlot = slot; this.pq = ""; this.pfam = null; this.ptypeF = "all";
       this.pickerOpen = true;
+      this._pick();
       this.$nextTick(() => this.$refs.pickerSearch && this.$refs.pickerSearch.focus());
     },
     closePicker() { this.pickerOpen = false; },
@@ -1223,24 +1276,23 @@ document.addEventListener("alpine:init", () => {
     },
     pickerFamilies() {
       const present = new Set(this.all.map((p) => p.family));
-      return this.familyOrderC.filter((f) => present.has(f))
-        .map((f) => ({ id: f, name: this.familyMetaC[f].n, colour: this.familyMetaC[f].c }));
+      return FAMILY_ORDER.filter((f) => present.has(f))
+        .map((f) => ({ id: f, name: FAMILY_META[f].n, colour: FAMILY_META[f].c }));
     },
     pickerTypes() {
       const present = new Set(this.all.map((p) => p.ptype));
       const order = ["rocky", "super-earth", "neptune", "gas-giant", "hot-jupiter"];
       return [["all", "All"], ...order.filter((t) => present.has(t))
-        .map((t) => [t, this.typeLabelsC[t]])];
+        .map((t) => [t, TYPE_LABELS[t]])];
     },
-    pickerResults() {
-      // Separator-blind, same as the gallery's box: this picker had the identical bug.
+    _pick() {
+      clearTimeout(this._pqT);
       const q = this.pq.toLowerCase().replace(NON_ALNUM, "");
-      return this.all.filter((p) => {
+      this.picks = this.all.filter((p) => {
         if (this.pfam && p.family !== this.pfam) return false;
         if (this.ptypeF !== "all" && p.ptype !== this.ptypeF) return false;
-        if (q && !(p.name + " " + p.host).toLowerCase().replace(NON_ALNUM, "").includes(q)) return false;
-        return true;
-      }).sort((x, y) => NAME_COLLATOR.compare(x.name, y.name));
+        return !q || p._q.includes(q);
+      });
     },
     fmtLy(p) { return p.dist_ly != null ? p.dist_ly.toLocaleString() + " ly" : "distance n/a"; },
     swap() { [this.aId, this.bId] = [this.bId, this.aId]; },
@@ -1258,7 +1310,7 @@ document.addEventListener("alpine:init", () => {
           window.PlanetRender.render(cv, {
             palette: window.PlanetRender.ramp(p.hex), baseHex: p.hex,
             radius: p.radius, cloudState: p.cloud, lumY: p.lum,
-            style: "retro", fidelity: localStorage.getItem("renderFidelity") || "classic",
+            style: "retro", fidelity: ExoStore.get("renderFidelity") || "classic",
           });
         });
       });
@@ -1293,11 +1345,7 @@ document.addEventListener("alpine:init", () => {
       const marked = term ? this._gloss(term, p.disc) : p.disc;
       return [marked, p.year].filter(Boolean).join(" · ") || "n/a";
     },
-    _typeLabel(t) { return (this.typeLabelsC && this.typeLabelsC[t]) || t || "n/a"; },
-    typeLabelsC: {
-      rocky: "Rocky", "super-earth": "Super-Earth", neptune: "Neptune-like",
-      "gas-giant": "Gas giant", "hot-jupiter": "Hot Jupiter", unknown: "Unknown",
-    },
+    _typeLabel(t) { return TYPE_LABELS[t] || t || "n/a"; },
     // Planet-type value with its glossary mark, for the comparison table (rendered x-html).
     _typeMarked(t) {
       const term = {
@@ -1369,7 +1417,7 @@ document.addEventListener("alpine:init", () => {
     view: "full",
     indexUrl: null,   // planet index URL for the RANDOM roll (injected by the page template)
     // Render fidelity: "classic" (physics-honest) or "stylised" (restyled for looks). Global, persisted.
-    fidelity: localStorage.getItem("renderFidelity") || "classic",
+    fidelity: ExoStore.get("renderFidelity") || "classic",
     heroStyle: "retro",   // hero render: "retro" (pixel) or "smooth" (sphere)
     // What the hero shows: the schematic "model" render, the same globe wearing this
     // planet's real "map" (solar-system anchors only), or the real "telescope" image.
@@ -1412,7 +1460,7 @@ document.addEventListener("alpine:init", () => {
     // Carry the scope's settings across same-system hops (each planet is its own page).
     // Every option falls back gracefully when the target planet can't honour it.
     init() {
-      const v = localStorage.getItem("scopeView");
+      const v = ExoStore.get("scopeView");
       if (v === "full" || v === "roman") this.view = v;
       const fromPlanet = document.referrer.includes("/planet/");
       // A link that names a scope setting (?view=roman&phase=90…) is someone asking for that
@@ -1424,17 +1472,17 @@ document.addEventListener("alpine:init", () => {
       // preference; this one restates the physics — a sticky "sun" would silently re-light
       // a K-giant's planet by a G2 V star, and hand it a hex the gallery card never showed.
       // Same rule (and the same reason) as the telescope photo below.
-      const il = localStorage.getItem("scopeIllum");
+      const il = ExoStore.get("scopeIllum");
       if (il === "sun" && this.hasSun && fromPlanet) this.illum = "sun";
       // Shape shares the gallery's Sphere/Pixel key so both pages always agree.
-      const hs = localStorage.getItem("planetStyle");
+      const hs = ExoStore.get("planetStyle");
       if (hs === "retro" || hs === "smooth") this.heroStyle = hs;
       // Keep the same telescope selected if this planet was imaged by it too.
-      const tel = localStorage.getItem("obsTelescope");
+      const tel = ExoStore.get("obsTelescope");
       if (tel) { const j = this.obs.findIndex((o) => o.telescope === tel); if (j >= 0) this.obsIdx = j; }
       // The real photo persists only across planet-to-planet hops (same-system links);
       // arriving from the gallery or a fresh visit always opens on the modelled render.
-      const src = localStorage.getItem("heroSource");
+      const src = ExoStore.get("heroSource");
       // The real photo persists only across planet-to-planet hops (above). The real map needs
       // no such carrying: it is this planet's default. What IS remembered is turning it OFF —
       // someone who wants the modelled globe keeps it, on every anchor, until they say
@@ -1462,7 +1510,7 @@ document.addEventListener("alpine:init", () => {
       }
       ExoRandom.go(window.PLANETS);
     },
-    _persist(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } },
+    _persist(k, v) { ExoStore.set(k, v); },
     blink() {
       this.ledFlash = true;
       clearTimeout(this._lt);
@@ -1557,7 +1605,7 @@ document.addEventListener("alpine:init", () => {
       this.heroSource = this._defaultSource();
       this._anim = null;  // let the phase cycle restart from the default position
       ["scopeView", "scopeIllum", "planetStyle", "renderFidelity", "heroSource", "obsTelescope"]
-        .forEach((k) => { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } });
+        .forEach((k) => { ExoStore.del(k); });
       this.blink();
       this._sweep();
       this._syncUrl();
@@ -1769,7 +1817,7 @@ document.addEventListener("alpine:init", () => {
     },
     setFidelity(f) {
       this.fidelity = f;
-      try { localStorage.setItem("renderFidelity", f); } catch (e) { /* ignore */ }
+      ExoStore.set("renderFidelity", f);
       this._syncUrl();
       this.renderAll();
     },
@@ -1843,9 +1891,9 @@ document.addEventListener("alpine:init", () => {
   Alpine.data("skyhorizon", () => ({
     sh: false,           // "how to read this chart" popover
     hz: false,           // horizon overlay on?
-    lat: parseFloat(localStorage.getItem("skyLat") || defaultLat()),
+    lat: parseFloat(ExoStore.get("skyLat") || ExoSky.defaultLat()),
     // Exact longitude from geolocation, if ever granted; null = fall back to the tz estimate.
-    lon: localStorage.getItem("skyLon") != null ? parseFloat(localStorage.getItem("skyLon")) : null,
+    lon: ExoStore.get("skyLon") != null ? parseFloat(ExoStore.get("skyLon")) : null,
     geoAvail: !!(navigator.geolocation && navigator.geolocation.getCurrentPosition),
     geoState: "",        // "" | "busy" | "ok" | "err"
     tick: 0,             // bumped on every redraw so status() re-evaluates as time passes
@@ -1854,7 +1902,7 @@ document.addEventListener("alpine:init", () => {
       // A stored longitude means a past "use my location" — reflect it on load, or a
       // refresh looks like the location was forgotten (it wasn't; it's still in use).
       if (this.lon != null) this.geoState = "ok";
-      if (localStorage.getItem("skyHzn") === "1") this.toggleHzn(true);
+      if (ExoStore.get("skyHzn") === "1") this.toggleHzn(true);
     },
     // One-shot device location -> slider latitude + exact longitude. Explicit button press
     // only (the browser asks); the coordinates never leave the device — there is no server.
@@ -1867,8 +1915,8 @@ document.addEventListener("alpine:init", () => {
           // chart edge distortion misrepresents anyway.
           this.lat = Math.max(-65, Math.min(65, Math.round(pos.coords.latitude)));
           this.lon = pos.coords.longitude;
-          localStorage.setItem("skyLat", String(this.lat));
-          localStorage.setItem("skyLon", String(this.lon));
+          ExoStore.set("skyLat", String(this.lat));
+          ExoStore.set("skyLon", String(this.lon));
           this.geoState = "ok";
           if (this.hz) this.draw();
         },
@@ -1885,7 +1933,7 @@ document.addEventListener("alpine:init", () => {
     destroy() { clearInterval(this._timer); },
     toggleHzn(force) {
       this.hz = force === true ? true : !this.hz;
-      localStorage.setItem("skyHzn", this.hz ? "1" : "0");
+      ExoStore.set("skyHzn", this.hz ? "1" : "0");
       clearInterval(this._timer);
       if (this.hz) {
         this.draw();
@@ -1899,7 +1947,7 @@ document.addEventListener("alpine:init", () => {
       // A manual drag un-claims "located" (the label would lie); the exact longitude is
       // kept — moving the slider explores latitudes, it doesn't move you east-west.
       if (this.geoState === "ok") this.geoState = "";
-      localStorage.setItem("skyLat", String(this.lat));
+      ExoStore.set("skyLat", String(this.lat));
       if (this.hz) this.draw();
     },
     latLabel() {
@@ -1907,7 +1955,6 @@ document.addEventListener("alpine:init", () => {
       return a < 1 ? "the equator" : a + "° " + (this.lat > 0 ? "N" : "S");
     },
     // Thin wrappers over the shared ExoSky maths, bound to this panel's lat/lon.
-    _lst() { return ExoSky.lstDeg(this.lon); },
     _alt(raDeg, decDeg) { return ExoSky.altAzDeg(raDeg, decDeg, this.lat, this.lon).alt; },
     status() {
       void this.tick;  // re-evaluate on every redraw
@@ -1932,45 +1979,23 @@ document.addEventListener("alpine:init", () => {
     },
     draw() {
       this.tick++;
-      const lst = this._lst();
-      // At exactly 0° the horizon is a vertical wall in RA; 0.5° draws the same picture
-      // without dividing by tan(0).
-      const phi = Math.abs(this.lat) < 0.5 ? (this.lat < 0 ? -0.5 : 0.5) : this.lat;
       this.$root.querySelectorAll(".skychart").forEach((svg) => {
         const d = svg.dataset;
         const X0 = +d.x0, X1 = +d.x1, Y0 = +d.y0, Y1 = +d.y1;
-        let pts = "";
-        for (let ra = 360; ra >= 0; ra -= 2) {
-          // Declination of the horizon at this RA: tan(dec) = -cos(H) / tan(lat).
-          const decH = ExoSky.horizonDec(phi, lst, ra);
-          const x = X0 + (1 - ra / 360) * (X1 - X0);
-          const y = Y0 + ((90 - decH) / 180) * (Y1 - Y0);
-          pts += x.toFixed(1) + "," + y.toFixed(1) + " ";
-        }
-        // The ground: close the curve along the edge holding the pole you can never see
-        // (bottom for a northern observer, top for a southern one).
-        const edge = phi > 0 ? Y1 : Y0;
-        const floor = pts + X1.toFixed(1) + "," + edge + " " + X0.toFixed(1) + "," + edge;
-        const lblY = phi > 0 ? +Y1 - 6 : +Y0 + 12;
+        const g = ExoSky.horizon(this.lat, this.lon,
+          (ra) => X0 + (1 - ra / 360) * (X1 - X0), (dec) => Y0 + ((90 - dec) / 180) * (Y1 - Y0),
+          X0, X1, Y0, Y1);
+        const lblY = this.lat >= 0 ? Y1 - 6 : Y0 + 12;
         const lbl = svg.classList.contains("compact") ? "" :
           '<text class="hzn-lbl" x="' + (X0 + 8).toFixed(1) + '" y="' + lblY.toFixed(1) +
           '">GROUND — below your horizon</text>';
         svg.querySelector(".hzn").innerHTML =
-          '<polygon class="hzn-floor" points="' + floor + '"/>' +
-          '<polyline class="hzn-line" points="' + pts.trim() + '"/>' + lbl;
+          '<polygon class="hzn-floor" points="' + g.floor + '"/>' +
+          '<polyline class="hzn-line" points="' + g.line + '"/>' + lbl;
       });
     },
   }));
 
-  // Best-guess starting latitude from the browser's timezone name — just a friendlier
-  // default for the slider; the visitor corrects it with one drag. Falls back to 40° N.
-  function defaultLat() {
-    let tz = "";
-    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { /* old browsers */ }
-    if (/Australia|Auckland|Johannesburg|Santiago|Buenos_Aires|Sao_Paulo|Lima|Harare|Nairobi/.test(tz))
-      return "-30";
-    return "40";
-  }
 });
 
 // Card interaction: a normal click/tap navigates to the full planet page (the <a href>);
@@ -1988,7 +2013,14 @@ document.addEventListener("alpine:init", () => {
 
   function fetchPeek(url) {
     if (!url) return null;
-    if (!cache[url]) cache[url] = fetch(url).then(function (r) { return r.text(); });
+    // A failed fetch is dropped, not cached, so the next press retries; a non-OK reply would
+    // otherwise drop the server's 404 page into the peek box.
+    if (!cache[url]) {
+      cache[url] = fetch(url).then(function (r) {
+        if (!r.ok) throw new Error("peek " + r.status);
+        return r.text();
+      }).catch(function () { delete cache[url]; return null; });
+    }
     return cache[url];
   }
   function showPeek(card) {
@@ -1996,8 +2028,8 @@ document.addEventListener("alpine:init", () => {
     var p = peek && fetchPeek(card.getAttribute("data-peek"));
     if (!p) return;
     p.then(function (html) {
-      // Only if this press is still being held on the same card.
-      if (downCard !== card) return;
+      // Only if it loaded and this press is still being held on the same card.
+      if (!html || downCard !== card) return;
       body.innerHTML = html;
       // The fragment is static HTML carrying BOTH colours; the current view decides which one
       // shows (CSS on the data-view attribute) so a peek never contradicts the card behind it.
@@ -2009,14 +2041,14 @@ document.addEventListener("alpine:init", () => {
         return x.id === cv.dataset.id;
       });
       if (pl) {
-        var style = localStorage.getItem("planetStyle") || "retro";
+        var style = ExoStore.get("planetStyle") || "retro";
         var roman = view === "roman" && pl.rhex;
         var base = roman ? pl.rhex : pl.hex;
         cv.classList.toggle("pixel", style === "retro");
         window.PlanetRender.render(cv, {
           palette: window.PlanetRender.ramp(base), baseHex: base,
           radius: pl.radius, cloudState: pl.cloud, lumY: roman ? pl.rlum : pl.lum,
-          style: style, fidelity: localStorage.getItem("renderFidelity") || "classic",
+          style: style, fidelity: ExoStore.get("renderFidelity") || "classic",
           phase: window.PlanetRender.hashPhase(pl.id),
         });
       }
@@ -2045,7 +2077,8 @@ document.addEventListener("alpine:init", () => {
   var pending = null;  // one-shot {card,longpress} set on release, consumed by the next click
 
   document.addEventListener("pointerdown", function (e) {
-    var card = e.target.closest && e.target.closest("a.card");
+    // Primary button only: a right-click is not a press-and-hold.
+    var card = e.button === 0 && e.target.closest && e.target.closest("a.card");
     downCard = card; downAt = Date.now(); moved = false; sx = e.clientX; sy = e.clientY;
     downType = e.pointerType || "";
     clearTimeout(timer);
@@ -2077,8 +2110,10 @@ document.addEventListener("alpine:init", () => {
       e.preventDefault(); e.stopPropagation();
     }
   }, true);
+  // A long press on touch raises the system link menu over the peek, so suppress it there —
+  // but only there: a mouse right-click on a card must still offer "open in new tab".
   document.addEventListener("contextmenu", function (e) {
-    if (e.target.closest && e.target.closest("a.card")) e.preventDefault();
+    if ((downType === "touch" || downType === "pen") && e.target.closest && e.target.closest("a.card")) e.preventDefault();
   });
 })();
 
@@ -2111,8 +2146,8 @@ document.addEventListener("alpine:init", () => {
     return {
       palette: window.PlanetRender.ramp(base), baseHex: base,
       radius: p.radius, cloudState: p.cloud, lumY: roman ? p.rlum : p.lum,
-      style: localStorage.getItem("planetStyle") || "retro",
-      fidelity: localStorage.getItem("renderFidelity") || "classic",
+      style: ExoStore.get("planetStyle") || "retro",
+      fidelity: ExoStore.get("renderFidelity") || "classic",
       phase: window.PlanetRender.hashPhase(p.id),
     };
   }

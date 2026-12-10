@@ -158,7 +158,6 @@ a:hover { text-decoration: underline; }
   font-family: var(--pixel); -webkit-font-smoothing: none; font-smooth: never;
   font-size: 12.5px; color: var(--fg); letter-spacing: .3px; line-height: 1.4;
 }
-.card-host { font-size: 11px; color: var(--fg-faint); margin-top: 1px; }
 /* Under the name: usually nothing. Cards carry a mark only when the planet is one of the ~80
    exceptions (see _marks in app.js), so the grid reads as bodies floating in space rather than
    as rows of labelled boxes. Two rules make the emptiness work:
@@ -202,7 +201,6 @@ a:hover { text-decoration: underline; }
 .toggle, .toggle button, .segmented, .segmented button { border-radius: 0; }
 .toggle button, .segmented button { font-size: 9.5px; letter-spacing: .4px; padding: 8px 12px; }
 .controls input, .controls select { border-radius: 0; }
-.detail-swatch { border-radius: 0; }  /* square in retro */
 .count { font-size: 11px; }
 
 /* "Same system" neighbourhood strip: links to sibling planets of the same host star. */
@@ -320,22 +318,22 @@ a.badge:active { transform: translateY(1px); }
 :root[data-accent="mono"]     { --accent: #e2e9f3; }  /* monochrome white */
 .accents { display: inline-flex; gap: 5px; align-items: center; }
 .acc { width: 24px; height: 24px; border: 1px solid var(--line); cursor: pointer; padding: 0; }
-.acc.acc-blue,     .acc-swatch.acc-blue     { background: #7cc4ff; }
-.acc.acc-electric, .acc-swatch.acc-electric { background: #4d8dff; }
-.acc.acc-ice,      .acc-swatch.acc-ice      { background: #b8e4ff; }
-.acc.acc-tron,     .acc-swatch.acc-tron     { background: #23c4e8; }
-.acc.acc-cyan,     .acc-swatch.acc-cyan     { background: #37e6d6; }
-.acc.acc-seafoam,  .acc-swatch.acc-seafoam  { background: #8df0cf; }
-.acc.acc-green,    .acc-swatch.acc-green    { background: #3bf07a; }
-.acc.acc-mustard,  .acc-swatch.acc-mustard  { background: #e3b23c; }
-.acc.acc-amber,    .acc-swatch.acc-amber    { background: #ffb000; }
-.acc.acc-pink,     .acc-swatch.acc-pink     { background: #ff5fa2; }
-.acc.acc-violet,   .acc-swatch.acc-violet   { background: #b98cff; }
-.acc.acc-lime,     .acc-swatch.acc-lime     { background: #c3f53a; }
-.acc.acc-ember,    .acc-swatch.acc-ember    { background: #ff8a3d; }
-.acc.acc-crimson,  .acc-swatch.acc-crimson  { background: #ff5555; }
-.acc.acc-magenta,  .acc-swatch.acc-magenta  { background: #ff4fd8; }
-.acc.acc-mono,     .acc-swatch.acc-mono     { background: #e2e9f3; }
+.acc.acc-blue { background: #7cc4ff; }
+.acc.acc-electric { background: #4d8dff; }
+.acc.acc-ice { background: #b8e4ff; }
+.acc.acc-tron { background: #23c4e8; }
+.acc.acc-cyan { background: #37e6d6; }
+.acc.acc-seafoam { background: #8df0cf; }
+.acc.acc-green { background: #3bf07a; }
+.acc.acc-mustard { background: #e3b23c; }
+.acc.acc-amber { background: #ffb000; }
+.acc.acc-pink { background: #ff5fa2; }
+.acc.acc-violet { background: #b98cff; }
+.acc.acc-lime { background: #c3f53a; }
+.acc.acc-ember { background: #ff8a3d; }
+.acc.acc-crimson { background: #ff5555; }
+.acc.acc-magenta { background: #ff4fd8; }
+.acc.acc-mono { background: #e2e9f3; }
 .acc.on { outline: 2px solid var(--fg); outline-offset: 1px; }
 /* Hover just rings the swatch in the accent — the generic .dd-menu button:hover below
    would otherwise repaint the swatch background near-black. */
@@ -407,7 +405,6 @@ a.badge:active { transform: translateY(1px); }
   content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px;
   border-radius: 50%; background: var(--accent); box-shadow: 0 0 4px var(--accent);
 }
-.dd-btn.acc-trigger { padding: 9px; }
 /* In-place morphing search: the magnifier IS the input, collapsed to icon width and growing
    rightward on focus (or whenever it holds text). No separate button, no reveal. */
 .search { position: relative; display: inline-flex; align-items: center; }
@@ -423,9 +420,6 @@ a.badge:active { transform: translateY(1px); }
 .search:focus-within input,
 .search input:not(:placeholder-shown) { width: 230px; cursor: text; }
 .search:focus-within input::placeholder { color: var(--fg-faint); }
-.acc-swatch { width: 20px; height: 20px; display: block; border: 1px solid rgba(255, 255, 255, .25); }
-.acc-menu { padding: 8px; left: auto; right: 0; }
-.acc-menu .accents { display: grid; grid-template-columns: repeat(4, 24px); gap: 6px; }
 
 /* ---- Chunky 8-bit depth on toggles + action pills ---- */
 .segmented, .toggle { box-shadow: 3px 3px 0 var(--line); }
@@ -456,7 +450,6 @@ button.badge:active, a.badge:active { box-shadow: none; }
   box-shadow: 3px 3px 0 var(--line);
 }
 .dd-btn:active { transform: translate(1px, 1px); box-shadow: 2px 2px 0 var(--line); }
-.dd-arrow { font-size: 10px; color: var(--fg-dim); }
 .dd-menu {
   position: absolute; top: calc(100% + 5px); left: 0; z-index: 40; min-width: 100%;
   background: #000; border: 1px solid var(--line); box-shadow: 4px 4px 0 rgba(0, 0, 0, .7);
@@ -982,11 +975,8 @@ button.back.rand { cursor: pointer; display: inline-flex; align-items: center; g
    real-image credit) fills the width instead of shoving the header up and down. */
 .desc-slot.has-obs { min-height: 5.4em; }
 .title-badges { margin-top: 10px; }
-.detail-swatch { width: 200px; height: 200px; border-radius: var(--radius); border: 1px solid var(--line); flex: none; box-shadow: var(--shadow); }
 .detail-title h1 { margin: 0 0 4px; font-size: 28px; letter-spacing: -0.02em; }
 .detail-title .host { color: var(--fg-dim); }
-.detail-cols { display: grid; grid-template-columns: 1.4fr 1fr; gap: 26px; }
-@media (max-width: 820px) { .detail-cols { grid-template-columns: 1fr; } }
 
 .panel { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; margin-bottom: 18px; }
 /* Section headings: h2 on the planet page (real document outline under the one h1), h3 on
@@ -1011,10 +1001,6 @@ button.back.rand { cursor: pointer; display: inline-flex; align-items: center; g
 .params td { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .params td:first-child { color: var(--fg-dim); }
 .params td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
-/* Jargon [i] tooltips in the data card sit in the left label column, so they open
-   rightward (the default opens left, which would clip against the panel edge). */
-.params .tip { margin-left: 5px; }
-.params .tip-body { right: auto; left: -10px; }
 
 /* Assumptions / banner */
 /* Same accent-callout look as .scope-info / .subhead, so all ℹ reveals match. */
@@ -1126,7 +1112,6 @@ button.back.rand { cursor: pointer; display: inline-flex; align-items: center; g
   font-size: 14px; margin-bottom: 5px;
 }
 .peek-host { font-family: var(--mono); font-size: 11px; color: var(--fg-dim); }
-.peek-desc { font-size: 12px; color: var(--fg-dim); line-height: 1.5; margin: 8px 0 10px; }
 .peek-screen { background: #04070c; border: 1px solid var(--line); padding: 8px; }
 .peek-screen .spectrum { display: block; width: 100%; height: auto; }
 
@@ -1200,18 +1185,6 @@ button.back.rand { cursor: pointer; display: inline-flex; align-items: center; g
 .info-btn.xs.on { background: var(--accent); color: #05121f; }
 .info-btn.xs.on::before, .info-btn.xs.on::after { color: #05121f; }
 .info-btn.xs:active { transform: translateY(1px); box-shadow: none; }
-
-/* Hover/tap tooltip: pairs an info button with a floating explanation. Hover shows it
-   (desktop); tapping the button pins it open (touch). */
-.tip { position: relative; display: inline-flex; }
-.tip-body {
-  display: none; position: absolute; bottom: calc(100% + 9px); right: -10px; z-index: 55;
-  width: 230px; padding: 10px 12px; background: #000; border: 1px solid var(--line);
-  box-shadow: 4px 4px 0 rgba(0, 0, 0, .7);
-  font-family: var(--mono); font-size: 11px; line-height: 1.55; letter-spacing: 0;
-  text-transform: none; color: var(--fg-dim); text-align: left; white-space: normal;
-}
-.tip:hover .tip-body, .tip-body.open { display: block; }
 
 /* ---- Jargon: any term that has a glossary entry ----------------------------------------
    The site-wide "you can learn this word" mark. Subtle at rest — a 2px-on/2px-off pixel rule
@@ -1823,8 +1796,6 @@ button.back.rand { cursor: pointer; display: inline-flex; align-items: center; g
   /* On phones the count is a second row; drop it while stuck so the bar stays slim. */
   .controls.stuck .count { display: none; }
   .count { text-align: left; }
-  /* Tooltips hang right on phones: their trigger sits near the left screen edge. */
-  .tip-body { right: auto; left: -10px; }
   .grid { grid-template-columns: repeat(2, 1fr); }
   .count { flex-basis: 100%; }
   /* Two 160px-canvas cards don't fit 390px minus paddings; let the planet shrink to its
@@ -1966,7 +1937,6 @@ button.back.rand { cursor: pointer; display: inline-flex; align-items: center; g
 }
 
 /* ---- Compare page ---- */
-.lede-link { color: var(--accent); white-space: nowrap; margin-left: 6px; }
 /* Centre the whole compare page (header + content) rather than letting it hug the left. */
 .compare-page { max-width: 920px; margin: 0 auto; }
 .compare { max-width: none; }
@@ -2034,6 +2004,7 @@ button.back.rand { cursor: pointer; display: inline-flex; align-items: center; g
   font: inherit;
 }
 .cmp-prow:hover { background: var(--bg-3); }
+.cmp-more { margin: 0; padding: 10px 6px; font-size: 11px; color: var(--fg-faint); }
 .cmp-prow.on { background: var(--bg-3); box-shadow: inset 3px 0 0 var(--accent); }
 .cmp-prow-sw { width: 20px; height: 20px; flex: none; border: 1px solid #000; }
 .cmp-prow-name { font-size: 13px; flex: none; }
@@ -2764,10 +2735,6 @@ a.rtb-name:hover { color: var(--accent); }
   display: flex; justify-content: space-between; align-items: center; gap: 10px;
   flex-wrap: wrap; margin-top: 10px;
 }
-.ms-move {
-  font-family: var(--mono); font-size: 10px; letter-spacing: .04em; text-transform: uppercase;
-  color: var(--fg-dim);
-}
 /* .reset-btn is full-width in the scope rail, where it is the only control on its row. Here
    it shares a row with the "3× further out" readout, so it sizes to its own label. */
 .ms-reset { width: auto; font-size: 9px; padding: 5px 9px; }
@@ -2911,7 +2878,7 @@ a.rtb-name:hover { color: var(--accent); }
 .cr-lic {
   margin-left: auto; font-family: var(--mono); font-size: 9.5px; letter-spacing: .4px;
   text-transform: uppercase; color: var(--fg-faint); border: 1px solid var(--line);
-  padding: 3px 7px; white-space: nowrap;
+  padding: 3px 7px;  /* no nowrap: the longest licence is wider than a phone's panel */
 }
 .cr-plain { margin: 0; font-size: 13px; line-height: 1.7; color: var(--fg); }
 .cr-cite {

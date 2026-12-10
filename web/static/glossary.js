@@ -94,11 +94,10 @@
   // An id with no entry degrades to plain text: a mark that explains nothing is worse than
   // no mark, and unlike the templates there is no build-time check to catch a typo here.
   window.glossHTML = function (id, text) {
-    var d = document.createElement("div");
-    d.textContent = text == null ? id : text;
-    if (window.GLOSSARY && !window.GLOSSARY[id]) return d.innerHTML;
+    var label = window.exoEsc(text == null ? id : text);
+    if (window.GLOSSARY && !window.GLOSSARY[id]) return label;
     return '<button type="button" class="gloss" data-term="' + id + '" aria-expanded="false">' +
-      d.innerHTML + "</button>";
+      label + "</button>";
   };
 
   if (canHover) {
