@@ -46,6 +46,18 @@ def _tiny(tmp_path: Path) -> Path:
     return src
 
 
+@pytest.fixture(scope="module")
+def tiny(tmp_path_factory) -> Path:
+    return _tiny(tmp_path_factory.mktemp("src"))
+
+
+@pytest.fixture(scope="module")
+def keyed(tiny, tmp_path_factory) -> Path:
+    """One keyed build shared by every test that only reads it (each build is ~6 s)."""
+    return build(tiny, tmp_path_factory.mktemp("keyed") / "dist", og_cards=False,
+                 posthog_key=KEY)
+
+
 def _pages(root: Path) -> list[tuple[Path, str]]:
     return [
         (p, p.read_text())
@@ -54,8 +66,8 @@ def _pages(root: Path) -> list[tuple[Path, str]]:
     ]
 
 
-def test_no_key_means_no_analytics_anywhere(tmp_path):
-    out = build(_tiny(tmp_path), tmp_path / "dist", og_cards=False)
+def test_no_key_means_no_analytics_anywhere(tiny, tmp_path):
+    out = build(tiny, tmp_path / "dist", og_cards=False)
     for path, html in _pages(out):
         low = html.lower()
         assert "posthog" not in low, f"{path.name} carries analytics in an unkeyed build"
@@ -63,9 +75,8 @@ def test_no_key_means_no_analytics_anywhere(tmp_path):
         assert "exo_analytics" not in low, path.name
 
 
-def test_key_wires_every_page(tmp_path):
-    out = build(_tiny(tmp_path), tmp_path / "dist", og_cards=False, posthog_key=KEY)
-    pages = _pages(out)
+def test_key_wires_every_page(keyed):
+    pages = _pages(keyed)
     assert pages
     for path, html in pages:
         assert KEY in html, f"{path.name} is missing the project token"
@@ -75,9 +86,9 @@ def test_key_wires_every_page(tmp_path):
         assert '<script src="/static/analytics.js' in html and "defer" in html, path.name
 
 
-def test_hosts_are_overridable(tmp_path):
+def test_hosts_are_overridable(tiny, tmp_path):
     out = build(
-        _tiny(tmp_path),
+        tiny,
         tmp_path / "dist",
         og_cards=False,
         posthog_key=KEY,
@@ -91,12 +102,11 @@ def test_hosts_are_overridable(tmp_path):
     assert "eu.i.posthog.com" not in html
 
 
-def test_the_shipped_script_keeps_its_privacy_promises(tmp_path):
+def test_the_shipped_script_keeps_its_privacy_promises(keyed):
     """The README tells visitors there is no cookie and no banner, and the project settings
     are configured for cookieless ingestion. If someone flips one of these the claim silently
     becomes false, so pin all three."""
-    out = build(_tiny(tmp_path), tmp_path / "dist", og_cards=False, posthog_key=KEY)
-    js = (out / "static" / "analytics.js").read_text()
+    js = (keyed / "static" / "analytics.js").read_text()
     assert 'cookieless_mode: "always"' in js
     assert "autocapture: false" in js
     assert "disable_session_recording: true" in js
@@ -132,11 +142,10 @@ def test_the_untracked_gestures_report():
     assert "if (!window.exoTrack) return;" in (_STATIC / "tours.js").read_text()
 
 
-def test_tour_pages_name_the_tour_they_are(tmp_path):
+def test_tour_pages_name_the_tour_they_are(keyed):
     """Without the id in x-data every tour event reads `tour_id: ""` and the whole funnel
     collapses into one undifferentiated walk."""
-    out = build(_tiny(tmp_path), tmp_path / "dist", og_cards=False, posthog_key=KEY)
-    pages = [p for p in (out / "tours").glob("*.html") if p.name != "index.html"]
+    pages = [p for p in (keyed / "tours").glob("*.html") if p.name != "index.html"]
     assert pages, "no tour pages were built, so this test checked nothing"
     for p in pages:
         # The id is written through tojson|forceescape, because a raw double quote would end

@@ -169,6 +169,17 @@ def load_catalogue(data_path: Path | None) -> Catalogue:
     return cat
 
 
+def _pipeline_importable() -> bool:
+    """Can we reach the pipeline's own name map and colour families? Without them the alias and
+    colour checks stand down, and a clean run would be a false all-clear."""
+    try:
+        import pipeline.catalog  # noqa: F401, PLC0415
+        import pipeline.colour.family  # noqa: F401, PLC0415
+    except Exception:
+        return False
+    return True
+
+
 def _family(rec: dict) -> str | None:
     """The colour family the site itself would file this planet under."""
     srgb = ((rec.get("true_colour") or {}).get("srgb"))
@@ -599,6 +610,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = Path(args.repo).resolve()
     data_path = Path(args.data)
     cat = load_catalogue(data_path)
+    crippled = cat.loaded and not _pipeline_importable()
     files = collect_files(args.targets or ["docs", "README.md"])
 
     # "Did you mean" looks in the repo and in the doc tree being checked, because the private
@@ -618,16 +630,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.json:
         print(json.dumps({"files_checked": len(files), "catalogue_loaded": cat.loaded,
-                          "alias_expansion": _EXPAND_AVAILABLE, "counts": cat.counts,
+                          "alias_expansion": _EXPAND_AVAILABLE,
+                          "pipeline_missing": crippled, "counts": cat.counts,
                           "findings": [f.to_json() for f in findings]}, indent=2))
     else:
         if not cat.loaded:
             print(f"note: {data_path} not found — name, colour and count checks stood down.\n")
-        if _EXPAND_AVAILABLE is False:
-            # Without it, "47 UMa b" reads as an unknown object rather than a known alias, so
-            # the run over-reports. Better to say so than to let someone act on the noise.
-            print("note: `pipeline.catalog` is not importable, so Archive abbreviations are not "
-                  "expanded — run under `uv run` for the full check.\n")
+        if crippled:
+            # Without it, "47 UMa b" reads as an unknown object and colour claims go unchecked:
+            # the run over-reports names and under-reports colours. Say so, and fail below.
+            print("note: the pipeline is not importable, so Archive abbreviations are not "
+                  "expanded and colour claims are NOT checked — run under `uv run` for the "
+                  "full check.\n")
         for f in findings:
             print(f"{_MARK[f.severity]} {f.path}:{f.line}  [{f.check}] {f.message}")
             print(f"    {f.excerpt[:160]}")
@@ -635,7 +649,7 @@ def main(argv: list[str] | None = None) -> int:
         warns = len(findings) - errors
         print(f"\n{len(files)} files · {errors} error(s) · {warns} warning(s)")
 
-    return 1 if any(f.severity == "error" for f in findings) else 0
+    return 1 if crippled or any(f.severity == "error" for f in findings) else 0
 
 
 if __name__ == "__main__":

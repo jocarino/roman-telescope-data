@@ -529,6 +529,69 @@ def test_no_attachment_is_sent_unless_asked(aliases, monkeypatch):
     assert sent == {"messages": 1, "documents": 0}
 
 
+def _sent_text(html: str) -> str:
+    """What Telegram.message would put on the wire, captured instead of posted."""
+    import urllib.parse
+
+    tg, captured = nw.Telegram("T", "C"), {}
+    tg._post = lambda method, body, ctype: captured.setdefault("body", body)
+    tg.message(html)
+    return urllib.parse.parse_qs(captured["body"].decode())["text"][0]
+
+
+def test_a_markup_heavy_alert_inside_the_limit_is_sent_whole():
+    """Telegram counts rendered text, so long markup with short text must not be cut at all."""
+    html = "".join(f'<a href="https://example.test/{i:04d}/very/long/path">x</a> '
+                   for i in range(80))
+    assert len(html) > nw.TELEGRAM_LIMIT and nw.alert_fits(html)
+    assert _sent_text(html) == html
+
+
+def test_an_over_long_alert_is_never_cut_inside_a_tag_or_entity():
+    """Cutting raw HTML left an unclosed <a> (or half an &amp;), which Telegram rejects —
+    so the alert never arrived at all."""
+    html = "".join(f'<a href="https://example.test/{i}">link &amp; more</a> ' for i in range(400))
+    assert not nw.alert_fits(html)
+    text = _sent_text(html)
+    assert "<a" not in text and "</a>" not in text
+    assert nw.alert_fits(text) and text.endswith("(truncated)")
+    assert "&amp;" in text and "&am\n" not in text
+
+
+def test_a_failed_send_reports_what_already_went_out(aliases, monkeypatch):
+    """So cmd_poll can record those as seen: a crash mid-run must not re-send them next time."""
+    monkeypatch.setattr(nw, "_ALIASES", aliases)
+
+    class FlakyTG:
+        calls = 0
+        def message(self, html):
+            FlakyTG.calls += 1
+            if FlakyTG.calls == 2:
+                raise OSError("telegram down")
+        def document(self, *a, **k):
+            pass
+
+    first = _item(PRESS, "Signs of water on K2-18 b", "f1")
+    second = _item(PRESS, "Clouds on beta Pictoris b", "f2")
+    for it in (first, second):
+        it.planets, it.hosts = nw.find_planets(it.title, aliases)
+    delivered: list = []
+    with pytest.raises(OSError):
+        nw.notify_items(FlakyTG(), [first, second], _cat(), "https://example.test",
+                        now=datetime.now(UTC), attach=False, delivered=delivered)
+    assert delivered == [first]
+
+
+def test_items_over_the_cap_stay_unseen_for_the_next_run(monkeypatch):
+    """Marking them seen meant a story that lost out to the cap was never alerted, ever."""
+    monkeypatch.setattr(nw, "save_state", lambda state: None)
+    shown, over_cap, filtered = (_item(PRESS, t, t) for t in ("shown", "over-cap", "filtered"))
+    state = _state()
+    nw.advance_state(state, [shown, over_cap, filtered], [shown, over_cap], [shown],
+                     datetime.now(UTC))
+    assert set(state["seen"]) == {"shown", "filtered"}
+
+
 def test_alert_escapes_html_so_a_headline_cannot_break_the_message(aliases, monkeypatch):
     it, t = _resolve("K2-18 b <b>hype</b> & 'quotes'", aliases, monkeypatch)
     text = nw.alert_text(it, t, "https://example.test", now=datetime.now(UTC))

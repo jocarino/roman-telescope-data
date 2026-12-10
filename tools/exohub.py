@@ -75,7 +75,8 @@ def worktrees() -> list[Worktree]:
                 trees.append(Worktree(path, branch))
                 path = None
         elif line.startswith("detached") and path is not None:
-            trees.append(Worktree(path, "detached"))
+            # Every port/dash table is keyed by branch, so a detached tree needs its own name.
+            trees.append(Worktree(path, f"detached-{path.name}"))
             path = None
     main = [t for t in trees if t.branch in ("main", "master")]
     rest = sorted((t for t in trees if t not in main), key=lambda t: t.branch)

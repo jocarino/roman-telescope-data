@@ -19,6 +19,7 @@ from tools.paper_diff import (
     Quote,
     arxiv_id_from,
     compare,
+    keep_verbatim,
     to_canonical,
 )
 
@@ -200,3 +201,14 @@ def test_the_verdict_block_distinguishes_not_run_from_compared(monkeypatch):
     out = []
     nw.verdict_block(out, rec, item)
     assert any("[OK  ] 2." in ln and "radius" in ln for ln in out)
+
+
+def test_a_quote_not_in_the_abstract_is_dropped():
+    """The model is told to copy sentences verbatim; an invented one must never reach an alert
+    as "the paper says". Line breaks in the abstract are not a reason to drop a real quote."""
+    abstract = "We measure a radius of\n2.61 R_Earth for K2-18 b. The host is an M dwarf."
+    real = _q("radius", 2.61, "R_Earth", "We measure a radius of 2.61 R_Earth for K2-18 b.")
+    invented = _q("mass", 8.6, "M_Earth", "The mass is 8.6 M_Earth.")
+    kept = keep_verbatim(_ex(real, invented), abstract)
+    assert kept.quotes == [real]
+    assert keep_verbatim(None, abstract) is None
