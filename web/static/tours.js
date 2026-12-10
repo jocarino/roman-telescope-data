@@ -136,8 +136,8 @@ document.addEventListener("alpine:init", () => {
       radius: parseFloat(cv.dataset.radius) || null,
       cloudState: cv.dataset.cloud || "",
       lumY: parseFloat(cv.dataset.lum) || 0,
-      style: localStorage.getItem("planetStyle") || "retro",
-      fidelity: localStorage.getItem("renderFidelity") || "classic",
+      style: ExoStore.get("planetStyle") || "retro",
+      fidelity: ExoStore.get("renderFidelity") || "classic",
     };
   }
 

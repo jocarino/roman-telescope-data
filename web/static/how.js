@@ -11,7 +11,7 @@
  *   step 3  the spectrum from step 2 is weighted by each colour-matching curve and the three
  *           running totals fill, ending on the colour they imply
  *   step 5  a cursor sweeps Roman's bands: outside them the light is simply not recorded, and
- *           the reconstruction at the end is built from the four numbers that survived
+ *           the reconstruction at the end is built from the three numbers that survived
  *
  * Two consequences of "the diagram computes the answer" worth knowing:
  *   - The picture is enriched even when nothing moves. Building a scene leaves it at its FINAL
@@ -416,7 +416,7 @@
             ? Math.round(nm) + " nm · " + (inside
                 ? "band " + inside.label + " is measuring"
                 : "no filter here — this light is never recorded")
-            : "four numbers survive · below the first band, held flat rather than guessed";
+            : "three numbers survive · below the first band, held flat rather than guessed";
         },
       };
     },

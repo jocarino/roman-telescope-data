@@ -377,6 +377,8 @@
     padding: 7px 2px; border-top: 1px solid var(--line);
   }
   .skp-row:first-child { border-top: none; }
+  /* The Telescope list runs to ~3k rows: lay out only those near the screen. */
+  #skp-list .skp-row { content-visibility: auto; contain-intrinsic-size: auto 66px; }
   .skp-star { font-weight: 600; color: var(--fg); min-width: 130px; }
   .skp-meta { font-family: var(--mono); font-size: 10.5px; color: var(--fg-dim); }
   .skp-meta b { color: var(--fg); }
