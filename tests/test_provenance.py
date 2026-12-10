@@ -177,3 +177,103 @@ def test_fetch_data_replaces_only_a_stale_published_copy(tmp_path, monkeypatch, 
     assert (tmp_path / "data/planets.json").read_text() == ("new" if fetched else local)
     if fetched:
         assert calls[0].endswith("/data-pinned/planets.json")
+
+
+def _fetch_setup(tmp_path, monkeypatch):
+    from scripts import fetch_data
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data/RELEASE").write_text("data-pinned\n")
+    calls = []
+    monkeypatch.setattr(fetch_data, "_get", lambda url, *a: calls.append(url) or b"new")
+    return fetch_data, calls
+
+
+def test_fetch_data_never_writes_through_a_worktree_symlink(tmp_path, monkeypatch):
+    """A worktree pinning an older release must not overwrite the shared (main's) catalogue."""
+    fetch_data, calls = _fetch_setup(tmp_path, monkeypatch)
+    shared = tmp_path / "main-planets.json"
+    shared_text = json.dumps({"provenance": {"release_tag": "data-newer"}, "planets": []})
+    shared.write_text(shared_text)
+    link = tmp_path / "data/planets.json"
+    link.symlink_to(shared)
+
+    fetch_data.main()
+
+    assert calls
+    assert shared.read_text() == shared_text
+    assert not link.is_symlink()
+    assert link.read_text() == "new"
+
+
+def test_fetch_data_keeps_a_symlink_that_already_matches(tmp_path, monkeypatch):
+    fetch_data, calls = _fetch_setup(tmp_path, monkeypatch)
+    shared = tmp_path / "main-planets.json"
+    shared.write_text(json.dumps({"provenance": {"release_tag": "data-pinned"}, "planets": []}))
+    (tmp_path / "data/planets.json").symlink_to(shared)
+    fetch_data.main()
+    assert not calls
+    assert (tmp_path / "data/planets.json").is_symlink()
+
+
+@pytest.mark.parametrize("content", ['{"planets": [', "", "[]"])
+def test_fetch_data_refetches_a_corrupt_local_file(tmp_path, monkeypatch, content):
+    """A truncated download is not an 'unpublished local build' and must be replaced."""
+    fetch_data, calls = _fetch_setup(tmp_path, monkeypatch)
+    (tmp_path / "data/planets.json").write_text(content)
+    fetch_data.main()
+    assert calls
+    assert (tmp_path / "data/planets.json").read_text() == "new"
+
+
+def _query(adql, fetched_at):
+    return dict(service="tap", table="pscomppars", adql=adql, fetched_at=fetched_at,
+                fetched_at_source="recorded", rows=1, from_cache=False)
+
+
+def test_merge_keeps_the_oldest_upstream_snapshot():
+    """Merging one planet into a weeks-old bulk file must not restamp it as today's snapshot."""
+    old = {"snapshot_at": "2026-11-01T00:00:00+00:00",
+           "queries": [_query("select bulk", "2026-11-01T00:00:00+00:00")]}
+    provenance.record_query(**_query("select one", "2026-12-10T00:00:00+00:00"))
+    up = provenance.build_provenance(planet_count=2, inherited_upstream=old).upstream
+    assert up.snapshot_at == "2026-11-01T00:00:00+00:00"
+    assert up.newest_query_at == "2026-12-10T00:00:00+00:00"
+    assert [q.adql for q in up.queries] == ["select bulk", "select one"]
+
+
+def test_merge_cli_carries_the_existing_upstream(tmp_path, monkeypatch):
+    import argparse
+
+    from pipeline import catalog, cli
+    from pipeline.fetch.archive import ArchiveRecord
+
+    row = dict.fromkeys(ArchiveRecord.__dataclass_fields__)
+    row.update(pl_name="A b", hostname="A", pl_rade=1.0, pl_bmasse=1.0, pl_eqt=300.0,
+               pl_orbsmax=1.0, st_teff=5000.0, st_rad=1.0, sy_dist=10.0, pl_orbeccen=0.0,
+               disc_method="tran")
+    monkeypatch.setattr(cli, "solar_system_planets", lambda: [])
+    monkeypatch.setattr(catalog, "fetch_bulk", lambda *a, **kw: [ArchiveRecord(**row)])
+    out = tmp_path / "planets.json"
+    args = argparse.Namespace(source="catalog", bulk=10000, planet=None, targets_only=False,
+                              no_cache=True, limit=None, merge_into=None, out=out)
+    cli.cmd_build(args)
+    doc = json.loads(out.read_text())
+    bulk = _query("select bulk", "2026-11-01T00:00:00+00:00")
+    doc["provenance"]["upstream"].update(snapshot_at=bulk["fetched_at"], queries=[bulk])
+    out.write_text(json.dumps(doc))
+    provenance.reset_queries()
+
+    def fetch_by_names(*a, **kw):
+        provenance.record_query(**_query("select one", "2026-12-10T00:00:00+00:00"))
+        return [ArchiveRecord(**row)]
+
+    monkeypatch.setattr(catalog, "fetch_by_names", fetch_by_names)
+    args.bulk, args.planet, args.merge_into = None, ["A b"], out
+    cli.cmd_build(args)
+
+    up = json.loads(out.read_text())["provenance"]["upstream"]
+    assert up["snapshot_at"] == "2026-11-01T00:00:00+00:00"
+    assert {q["adql"] for q in up["queries"]} == {"select bulk", "select one"}

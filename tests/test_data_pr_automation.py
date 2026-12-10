@@ -81,11 +81,14 @@ pathlib.Path('command').write_text(json.dumps(sys.argv[1:]))
     ]
 
 
-@pytest.mark.parametrize("outcome,state", [
-    ("success", "success"), ("failure", "failure"), ("cancelled", "error"),
+@pytest.mark.parametrize("outcome,state,tests,tests_state", [
+    ("success", "success", "success", "success"),
+    ("failure", "failure", "failure", "failure"),
+    ("failure", "failure", "skipped", "error"),
+    ("cancelled", "error", "cancelled", "error"),
 ])
 def test_dispatched_validation_reports_required_context_as_commit_status(
-    tmp_path, monkeypatch, outcome, state,
+    tmp_path, monkeypatch, outcome, state, tests, tests_state,
 ):
     # A Checks API run from a dispatch lands in a suite GitHub never attaches to the PR (#71).
     workflow = ROOT / ".github/workflows/data-release-check.yml"
@@ -101,13 +104,18 @@ with pathlib.Path('commands').open('a') as out:
     assert started.returncode == 0, started.stderr
     assert "started=true" in (tmp_path / "output").read_text()
     monkeypatch.setenv("OUTCOME", outcome)
+    monkeypatch.setenv("TESTS", tests)
     completed = _run(_script("Complete required data check", workflow), tmp_path, monkeypatch, fake)
     assert completed.returncode == 0, completed.stderr
     commands = [json.loads(line) for line in (tmp_path / "commands").read_text().splitlines()]
-    for command, expected in zip(commands, ["pending", state], strict=True):
+    # Bot PRs never get the pull_request `Test suite` job, so this run reports that context
+    # too; otherwise requiring `Test suite` would block every automatic data merge.
+    release, suite = "context=data/RELEASE names a fetchable release", "context=Test suite"
+    expected = [(release, "pending"), (suite, "pending"), (release, state), (suite, tests_state)]
+    for command, (context, want) in zip(commands, expected, strict=True):
         assert command[:4] == ["api", "--method", "POST", "repos/example/repo/statuses/tested-head"]
-        assert "context=data/RELEASE names a fetchable release" in command
-        assert f"state={expected}" in command
+        assert context in command
+        assert f"state={want}" in command
     assert "checks: write" not in workflow.read_text()
 
 

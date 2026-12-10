@@ -137,6 +137,9 @@ def cmd_build(args: argparse.Namespace) -> None:
         out = write_planets(
             records, existing.generated_at, args.merge_into,
             archive_snapshot=archive_snapshot,
+            # Untouched planets still come from the file's original queries: keep them, so
+            # snapshot_at stays the oldest input rather than becoming today's.
+            inherited_upstream=(existing.provenance or {}).get("upstream"),
         )
         print(f"\nMerged into {out}: {len(added)} added, {len(replaced)} replaced, "
               f"{len(records)} planets total.")
