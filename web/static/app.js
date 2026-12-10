@@ -19,11 +19,50 @@ const ExoStore = window.ExoStore = {
 };
 
 // Escape text for markup built as a string. Planet and star names arrive from the Archive via
-// an automatically merged data release, so none of them is trusted to be plain text.
+// an automatically merged data release, so none of them is trusted to be plain text. Quotes are
+// escaped too, so the result is also safe inside a double- or single-quoted attribute value.
 window.exoEsc = function (text) {
   const d = document.createElement("div");
   d.textContent = text == null ? "" : text;
-  return d.innerHTML;
+  return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+};
+
+// Copy `text` to the clipboard, then say honestly whether it worked (via the toast, toast.js).
+// The async Clipboard API only exists on secure origins (https, localhost) and can still reject
+// (permissions, an unfocused document), so a bare `navigator.clipboard?.writeText(...)` followed
+// by "copied" used to claim success on plain http while nothing reached the clipboard. Falls
+// back to the legacy hidden-textarea copy; if that fails too, the toast says so. Every copy
+// button on the site goes through this. Resolves true/false.
+function exoLegacyCopy(text) {
+  let ok = false;
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+    const prev = document.activeElement;
+    document.body.appendChild(ta);
+    ta.select();
+    ok = document.execCommand("copy");
+    ta.remove();
+    if (prev && prev.focus) prev.focus({ preventScroll: true });
+  } catch (e) { ok = false; }
+  return ok;
+}
+window.exoCopy = function (text, okMsg) {
+  const t = String(text);
+  let p;
+  try {
+    p = navigator.clipboard && navigator.clipboard.writeText
+      ? Promise.resolve(navigator.clipboard.writeText(t)).then(() => true, () => exoLegacyCopy(t))
+      : Promise.resolve(exoLegacyCopy(t));
+  } catch (e) {
+    p = Promise.resolve(exoLegacyCopy(t));
+  }
+  return p.then((ok) => {
+    if (window.exoToast) window.exoToast(ok ? okMsg : "couldn't copy — this browser blocked the clipboard");
+    return ok;
+  });
 };
 
 // Random-planet jump, shared by the gallery button, the detail-page button and the R key.
@@ -382,11 +421,13 @@ document.addEventListener("alpine:init", () => {
     setStyle(s) {
       this.style = s;
       ExoStore.set("planetStyle", s);
+      this._publishView();
       this._redrawAll();
     },
     setFidelity(f) {
       this.fidelity = f;
       ExoStore.set("renderFidelity", f);
+      this._publishView();
       this._redrawAll();
     },
     // Clicking either side of a two-state toggle flips it — including the already-active side.
@@ -399,15 +440,23 @@ document.addEventListener("alpine:init", () => {
     toggleView() { this.setView(this.view === "roman" ? "full" : "roman"); },
     // The hold-to-peek loader and the hover-to-spin animator live outside this component and
     // still have to draw the colour that is on screen. They read this, not localStorage —
-    // the view is session state now, so there is nothing stored for them to read.
-    _publishView() { window.__exoView = this.view; },
+    // the view is session state now, so there is nothing stored for them to read. Style and
+    // fidelity ride along so a running spin can pick them up mid-animation (and so they still
+    // apply when storage is blocked).
+    _publishView() {
+      window.__exoView = this.view;
+      window.__exoRender = { style: this.style, fidelity: this.fidelity };
+    },
     setView(v) {
       if (v === this.view) return;
       this.view = v;
       this._publishView();
       window.exoTrack && window.exoTrack("roman_view_toggled", { view: v, surface: "gallery" });
       clearTimeout(this._fcT);
-      if (this.family && !this.families().some((f) => f.id === this.family)) {
+      // Before the index arrives families() is empty, so every family would look "gone" —
+      // a remembered filter would be dropped (and the drop saved) with a false note. The
+      // check only means something once the catalogue is loaded.
+      if (this.loaded && this.family && !this.families().some((f) => f.id === this.family)) {
         this.famCleared = this.familyMeta[this.family].n;
         this.family = null;
         this._fcT = setTimeout(() => (this.famCleared = ""), 7000);
@@ -530,10 +579,9 @@ document.addEventListener("alpine:init", () => {
       return any;
     },
     _syncUrl() { window.ExoShare && window.ExoShare.sync(this.shareParams()); },
-    copyLink() {
-      navigator.clipboard?.writeText(window.ExoShare.url(this.shareParams()));
-      window.exoToast && window.exoToast("copied link to this view");
-      window.exoTrack && window.exoTrack("link_copied", { surface: "gallery", view: this.view });
+    async copyLink() {
+      const ok = await window.exoCopy(window.ExoShare.url(this.shareParams()), "copied link to this view");
+      if (ok) window.exoTrack && window.exoTrack("link_copied", { surface: "gallery", view: this.view });
     },
     _validators() {
       return {
@@ -1242,6 +1290,9 @@ document.addEventListener("alpine:init", () => {
         all.sort((x, y) => NAME_COLLATOR.compare(x.name, y.name));
         this.all = all;
         this.all.forEach((p) => { this.byId[p.id] = p; });
+        // A slot opened while the index was still in flight built its list from nothing;
+        // refresh it now so the picker isn't stuck at "0" until the user types.
+        this._pick();
       } catch (e) { /* leave empty */ }
       const u = new URLSearchParams(location.search);
       this.aId = u.get("a"); this.bId = u.get("b");
@@ -1316,14 +1367,16 @@ document.addEventListener("alpine:init", () => {
       });
     },
     // --- formatting ---
+    // Everything below feeds x-html (the table and the why-line), and the values come from an
+    // automatically merged data release — so every data string goes through exoEsc.
     _n(v, unit, dp) {
       if (v == null) return "n/a";
       const num = dp != null ? (+v).toFixed(dp) : (+v).toLocaleString();
-      return num + (unit || "");
+      return window.exoEsc(num + (unit || ""));
     },
     _star(p) {
       const t = p.starTeff != null ? Math.round(p.starTeff) + " K" : "";
-      return [t, p.starType].filter(Boolean).join(" · ") || "n/a";
+      return window.exoEsc([t, p.starType].filter(Boolean).join(" · ") || "n/a");
     },
     _size(p) {
       const r = p.radius != null ? (+p.radius).toFixed(1) + " R⊕" : null;
@@ -1332,7 +1385,7 @@ document.addEventListener("alpine:init", () => {
         const mv = +p.mass;
         m = (mv >= 100 ? Math.round(mv).toLocaleString() : mv.toFixed(1)) + " M⊕";
       }
-      return [r, m].filter(Boolean).join(" · ") || "n/a";
+      return window.exoEsc([r, m].filter(Boolean).join(" · ") || "n/a");
     },
     _disc(p) { return [p.disc, p.year].filter(Boolean).join(" · ") || "n/a"; },
     // Detection method with its glossary mark (the same mapping the planet page uses).
@@ -1342,8 +1395,9 @@ document.addEventListener("alpine:init", () => {
         Microlensing: "microlensing",
         "Transit Timing Variations": "transit-timing-variations",
       }[p.disc];
-      const marked = term ? this._gloss(term, p.disc) : p.disc;
-      return [marked, p.year].filter(Boolean).join(" · ") || "n/a";
+      // glossHTML escapes its label itself; the unmarked path and the year are escaped here.
+      const marked = term ? this._gloss(term, p.disc) : window.exoEsc(p.disc);
+      return [marked, window.exoEsc(p.year)].filter(Boolean).join(" · ") || "n/a";
     },
     _typeLabel(t) { return TYPE_LABELS[t] || t || "n/a"; },
     // Planet-type value with its glossary mark, for the comparison table (rendered x-html).
@@ -1353,24 +1407,25 @@ document.addEventListener("alpine:init", () => {
         "gas-giant": "gas-giant", "hot-jupiter": "hot-jupiter",
       }[t];
       const label = this._typeLabel(t);
-      return term && window.glossHTML ? window.glossHTML(term, label) : label;
+      return term && window.glossHTML ? window.glossHTML(term, label) : window.exoEsc(label);
     },
     // Jargon in a comparison row label. Falls back to the bare word if glossary.js is absent.
-    _gloss(id, text) { return window.glossHTML ? window.glossHTML(id, text) : text; },
+    _gloss(id, text) { return window.glossHTML ? window.glossHTML(id, text) : window.exoEsc(text); },
     // The comparison table, grouped. `diff` flags rows where the two differ, for highlighting.
     groups() {
       const A = this.a(), B = this.b();
       if (!A || !B) return [];
       const row = (label, fa, fb) => ({ label, a: fa, b: fb });
       // Labels and the type values carry glossary marks, so the same words explain themselves
-      // here exactly as they do on a planet page. Rendered with x-html (our own strings only).
+      // here exactly as they do on a planet page. Rendered with x-html, so every data value is
+      // escaped (by the helpers above, or exoEsc directly).
       return [
         { title: "What drives the colour", rows: [
-          row("Colour", A.hex, B.hex),
+          row("Colour", window.exoEsc(A.hex), window.exoEsc(B.hex)),
           row(this._gloss("equilibrium-temperature", "Equilibrium temp"),
             this._n(A.temp, " K", 0), this._n(B.temp, " K", 0)),
           row(this._gloss("host-star", "Host star"), this._star(A), this._star(B)),
-          row(this._gloss("cloud-deck", "Atmosphere"), A.cloud, B.cloud),
+          row(this._gloss("cloud-deck", "Atmosphere"), window.exoEsc(A.cloud), window.exoEsc(B.cloud)),
           row(this._gloss("metallicity", "Metallicity"),
             this._n(A.metal, "× solar", 1), this._n(B.metal, "× solar", 1)),
         ] },
@@ -1392,17 +1447,19 @@ document.addEventListener("alpine:init", () => {
       if (A.hex === B.hex) return "These two come out <strong>almost the same colour</strong> — similar temperature, star and atmosphere give a similar reflected-light spectrum.";
       const hotter = (A.temp || 0) >= (B.temp || 0) ? A : B;
       const cooler = hotter === A ? B : A;
+      // Rendered with x-html: names and cloud states are data, so they are escaped.
+      const esc = window.exoEsc;
       const parts = [];
       if ((hotter.temp || 0) - (cooler.temp || 0) > 300) {
-        parts.push(`<strong>${hotter.name}</strong> is much hotter (${Math.round(hotter.temp)} K vs ${Math.round(cooler.temp)} K), so ${this._gloss("sodium-absorption", "sodium absorption")} drives it bluer and darker, while <strong>${cooler.name}</strong> is cool enough for brighter ${this._gloss("cloud-deck", "clouds")}`);
+        parts.push(`<strong>${esc(hotter.name)}</strong> is much hotter (${Math.round(hotter.temp)} K vs ${Math.round(cooler.temp)} K), so ${this._gloss("sodium-absorption", "sodium absorption")} drives it bluer and darker, while <strong>${esc(cooler.name)}</strong> is cool enough for brighter ${this._gloss("cloud-deck", "clouds")}`);
       }
       if (Math.abs((A.starTeff || 0) - (B.starTeff || 0)) > 1200) {
         const redder = (A.starTeff || 9999) <= (B.starTeff || 9999) ? A : B;
-        parts.push(`their host stars differ a lot in temperature, so <strong>${redder.name}</strong> reflects a warmer, redder light`);
+        parts.push(`their host stars differ a lot in temperature, so <strong>${esc(redder.name)}</strong> reflects a warmer, redder light`);
       }
       if (!parts.length) {
         if (A.cloud !== B.cloud) {
-          parts.push(`the main difference is their atmospheres (${A.cloud} vs ${B.cloud})`);
+          parts.push(`the main difference is their atmospheres (${esc(A.cloud)} vs ${esc(B.cloud)})`);
         } else {
           return "These two are very similar worlds — close in temperature, host star and atmosphere — so their reflected-light colours come out nearly the same.";
         }
@@ -1586,11 +1643,10 @@ document.addEventListener("alpine:init", () => {
     },
     // Keep the address bar equal to the view, so copying it by hand works as well as the button.
     _syncUrl() { window.ExoShare && window.ExoShare.sync(this.shareParams()); },
-    copyLink() {
+    async copyLink() {
       const url = window.ExoShare.url(this.shareParams());
-      navigator.clipboard?.writeText(url);
-      this.flash(this.scopeDirty() ? "copied link to this view" : "copied link");
-      window.exoTrack && window.exoTrack("link_copied", { surface: "planet", view: this.viewName() });
+      const ok = await this._copy(url, this.scopeDirty() ? "copied link to this view" : "copied link");
+      if (ok) window.exoTrack && window.exoTrack("link_copied", { surface: "planet", view: this.viewName() });
     },
     // The Source knob's default is the one setting that depends on the planet: the five
     // anchors we have actually mapped open on their real map, matching the card you clicked
@@ -1703,10 +1759,10 @@ document.addEventListener("alpine:init", () => {
         : "the light this planet reflects";
     },
     duoBase() { return this.sunlit() ? this.sunHex : this.fullHex; },
-    copyDuo() {
-      navigator.clipboard?.writeText(this.lampHex() + ", " + this.duoBase());
-      this.flash("copied lamp + planet");
-      this.track("duotone");
+    async copyDuo() {
+      if (await this._copy(this.lampHex() + ", " + this.duoBase(), "copied lamp + planet")) {
+        this.track("duotone");
+      }
     },
     // What the palette-out / dossier headers call the current output.
     viewName() {
@@ -1824,35 +1880,34 @@ document.addEventListener("alpine:init", () => {
     // Confirmation goes to the shared overlay toast (toast.js), never into the button row —
     // inline text there re-flowed the row on every copy.
     flash(m) { if (window.exoToast) window.exoToast(m); },
+    // Every copy button goes through the shared helper (exoCopy, top of file), which awaits the clipboard,
+    // falls back where the async API is missing, and only says "copied" when it was.
+    _copy(text, okMsg) { return window.exoCopy(text, okMsg); },
     // Which export people reach for, and which colour they were looking at when they did —
     // "do the Roman colours get taken as often as the true ones" is the question. No-op
     // unless the build shipped analytics (web/static/analytics.js).
     track(format) {
       window.exoTrack && window.exoTrack("palette_copied", { format: format, view: this.viewName() });
     },
-    copy(hex) {
-      navigator.clipboard?.writeText(hex);
-      this.flash("copied " + hex);
-      this.track("hex");
+    async copy(hex) {
+      if (await this._copy(hex, "copied " + hex)) this.track("hex");
     },
     // All five stops of the current view's palette, comma-joined (dark -> light);
     // single stops are click-to-copy on the chips, CSS vars / .ASE cover the rest.
-    copyAll() {
+    async copyAll() {
       const pal = this.curPalette();
-      navigator.clipboard?.writeText(pal.join(", "));
-      this.flash("copied all " + pal.length + " colours");
-      this.track("all-stops");
+      if (await this._copy(pal.join(", "), "copied all " + pal.length + " colours")) {
+        this.track("all-stops");
+      }
     },
-    copyCssVars() {
+    async copyCssVars() {
       const pal = this.curPalette();
       // Must match _RAMP_ROLES in pipeline/palette/derive.py. No stop is called "base": the
       // ramp carries the planet's hue, not its exact colour, which is the swatch/hex above.
       const roles = ["shade-2", "shade-1", "mid", "tint-1", "tint-2"];
       const lines = pal.map((h, i) => `  --planet-${roles[i] || i}: ${h};`);
       const css = ":root {\n" + lines.join("\n") + "\n}";
-      navigator.clipboard?.writeText(css);
-      this.flash("copied CSS variables");
-      this.track("css-vars");
+      if (await this._copy(css, "copied CSS variables")) this.track("css-vars");
     },
     // Render the three planet visualisations from the CURRENT view's palette + attributes.
     renderAll() {
@@ -2133,6 +2188,15 @@ document.addEventListener("alpine:init", () => {
   if (!canHover && reduced) return;
 
   var hovered = null;
+  // The gallery's current style/fidelity. Read fresh, never captured: a spin started before the
+  // visitor flips either switch must not keep painting with the old one.
+  function renderPrefs() {
+    var r = window.__exoRender || {};
+    return {
+      style: r.style || ExoStore.get("planetStyle") || "retro",
+      fidelity: r.fidelity || ExoStore.get("renderFidelity") || "classic",
+    };
+  }
   function optsFor(cv) {
     var list = window.PLANETS || [];
     var p = null;
@@ -2143,19 +2207,24 @@ document.addEventListener("alpine:init", () => {
     // is visible — the planet would snap back to its full-spectrum colours under the cursor.
     var roman = window.__exoView === "roman" && p.rhex;
     var base = roman ? p.rhex : p.hex;
+    var prefs = renderPrefs();
     return {
       palette: window.PlanetRender.ramp(base), baseHex: base,
       radius: p.radius, cloudState: p.cloud, lumY: roman ? p.rlum : p.lum,
-      style: ExoStore.get("planetStyle") || "retro",
-      fidelity: ExoStore.get("renderFidelity") || "classic",
+      style: prefs.style, fidelity: prefs.fidelity,
       phase: window.PlanetRender.hashPhase(p.id),
     };
   }
   // The animator: the same cycle the hero and the tour stops run, from `startRad`. A card has
-  // no per-phase colours to tint with, so only the geometry is used here.
+  // no per-phase colours to tint with, so only the geometry is used here — plus the current
+  // style/fidelity, re-read every frame (spin() captures its options once; without this the
+  // lead card snapped back to the old look on the frame after setStyle/setFidelity redrew it).
   function phaseAnimator(startRad) {
     var step = window.PlanetRender.phaseCycle((startRad * 180) / Math.PI);
-    return function (t) { return { phase: step(t).rad }; };
+    return function (t) {
+      var prefs = renderPrefs();
+      return { phase: step(t).rad, style: prefs.style, fidelity: prefs.fidelity };
+    };
   }
   function moving(card) {
     if (!card || !window.PlanetRender) return;

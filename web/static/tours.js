@@ -53,8 +53,7 @@ document.addEventListener("alpine:init", () => {
     // The palette block is the site's shared one, which calls copy() on a swatch click.
     // Confirmation goes to the shared overlay toast, as everywhere else on the site.
     copy(hex) {
-      navigator.clipboard?.writeText(hex);
-      if (window.exoToast) window.exoToast("copied " + hex);
+      if (window.exoCopy) window.exoCopy(hex, "copied " + hex);
     },
 
     _sync(pushHash) {

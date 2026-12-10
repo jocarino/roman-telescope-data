@@ -530,8 +530,8 @@
 
     function worldChips(h) {
       return '<span class="skp-worlds">' + h.planets.map(function (p) {
-        return '<a class="skp-world" href="/planet/' + p.id + '">' +
-          '<span class="sw" style="background:' + p.hex + '"></span>' + exoEsc(p.name) + "</a>";
+        return '<a class="skp-world" href="/planet/' + exoEsc(encodeURIComponent(p.id)) + '">' +
+          '<span class="sw" style="background:' + exoEsc(p.hex) + '"></span>' + exoEsc(p.name) + "</a>";
       }).join("") + "</span>";
     }
 
@@ -581,9 +581,9 @@
     // Worlds capped at 5 with an honest ellipsis (some systems carry 6+).
     function tipStar(h, linked) {
       var rows = h.planets.slice(0, 5).map(function (p) {
-        var sw = '<span class="ct-sw" style="background:' + p.hex + '"></span>';
+        var sw = '<span class="ct-sw" style="background:' + exoEsc(p.hex) + '"></span>';
         return linked
-          ? '<a class="ct-world" href="/planet/' + p.id + '">' + sw + exoEsc(p.name) + "</a>"
+          ? '<a class="ct-world" href="/planet/' + exoEsc(encodeURIComponent(p.id)) + '">' + sw + exoEsc(p.name) + "</a>"
           : sw + exoEsc(p.name);
       });
       if (h.planets.length > 5) {
