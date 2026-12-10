@@ -66,3 +66,13 @@ def test_phase_angles_cover_full_to_new():
     assert PHASE_ANGLES_DEG[0] == 0
     assert PHASE_ANGLES_DEG[-1] == 180
     assert len(PHASE_ANGLES_DEG) == 19
+
+
+def test_ratio_tier_picks_cahoy_point_by_starlight(monkeypatch):
+    """The borrowed phase behaviour comes from the Sun-equivalent grid point, like the colour."""
+    from pipeline.spectrum import phase
+
+    seen = {}
+    monkeypatch.setattr(phase, "make_cahoy", lambda **kw: seen.update(kw) or object())
+    PhasedAlbedo(CLOUDY_JUPITER, semi_major_axis_au=0.88, metallicity=3.0, luminosity_lsun=0.002)
+    assert seen["luminosity_lsun"] == 0.002

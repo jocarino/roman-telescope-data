@@ -37,7 +37,7 @@ class PhasedAlbedo:
     """Callable giving A(λ, α) for one planet, plus the provenance of its phase behaviour."""
 
     def __init__(self, provider: SpectrumProvider, *, semi_major_axis_au: float | None,
-                 metallicity: float | None):
+                 metallicity: float | None, luminosity_lsun: float | None = None):
         self._provider = provider
         self.source = "lambert-grey"
         self._ref = None  # CahoyProvider used for the ratio tier
@@ -46,7 +46,8 @@ class PhasedAlbedo:
         elif metallicity is not None:  # a giant/sub-Neptune: borrow Cahoy's phase behaviour
             try:
                 self._ref = make_cahoy(
-                    semi_major_axis_au=semi_major_axis_au, metallicity=metallicity
+                    semi_major_axis_au=semi_major_axis_au, metallicity=metallicity,
+                    luminosity_lsun=luminosity_lsun,
                 )
                 self.source = "cahoy-ratio"
             except ProviderUnavailable:

@@ -27,6 +27,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from pipeline.palette.derive import _hex_to_rgb01
+
 _FONTS = Path(__file__).parent / "assets" / "fonts"
 
 # Card geometry. 1200x630 is the Open Graph 1.91:1 slot every unfurler crops to.
@@ -52,11 +54,6 @@ _COL_R = W - 60
 def _font(bold: bool, size: int) -> ImageFont.FreeTypeFont:
     name = "Silkscreen-Bold.ttf" if bold else "Silkscreen-Regular.ttf"
     return ImageFont.truetype(str(_FONTS / name), size)
-
-
-def _hex_to_rgb01(hexcode: str) -> tuple[float, float, float]:
-    h = hexcode.lstrip("#")
-    return tuple(int(h[i : i + 2], 16) / 255.0 for i in (0, 2, 4))  # type: ignore[return-value]
 
 
 def _hex_to_rgb(hexcode: str) -> tuple[int, int, int]:

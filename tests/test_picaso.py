@@ -1,8 +1,9 @@
 """PICASO provider + anchor verification.
 
 Runs against the COMMITTED PICASO spectra in data/picaso_spectra/ (so no 7 GB opacity DB or
-isolated venv is needed at test time) and the committed planets.json. Tests skip cleanly if a
-spectrum isn't cached, preserving the fallback contract.
+isolated venv is needed at test time). The cache lookup tests need nothing else and FAIL if a
+committed spectrum stops resolving — the silent skip here is how the whole cache went dead
+once. Tests that read built colours from data/planets.json skip when it is absent.
 """
 
 from __future__ import annotations
@@ -14,43 +15,62 @@ import pytest
 
 from pipeline.config import GRID_NM
 from pipeline.models import PlanetsFile
+from pipeline.spectrum import router
 from pipeline.spectrum.base import ProviderUnavailable
-from pipeline.spectrum.picaso_model import make_picaso
+from pipeline.spectrum.picaso_model import PICASO_CLOUD_STATE, make_picaso
 
-_PLANETS = PlanetsFile.model_validate_json(pathlib.Path("data/planets.json").read_text())
-_BY_ID = {p.id: p for p in _PLANETS.planets}
+_PLANETS_JSON = pathlib.Path("data/planets.json")
+_BY_ID = (
+    {p.id: p for p in PlanetsFile.model_validate_json(_PLANETS_JSON.read_text()).planets}
+    if _PLANETS_JSON.exists()
+    else {}
+)
+needs_planets = pytest.mark.skipif(not _BY_ID, reason="data/planets.json not present")
+
+# HD 189733 b's Archive parameters (Dec 2026 release) — no planets.json dependency.
+_HD189733B = dict(
+    equilibrium_temp_k=1209.0, radius_r_earth=12.67, mass_m_earth=359.1,
+    semi_major_axis_au=0.031, teff_k=5052.0,
+)
 
 
-def _make_from_record(rec):
-    return make_picaso(
-        equilibrium_temp_k=rec.params.equilibrium_temp_k,
-        radius_r_earth=rec.params.radius_r_earth,
-        mass_m_earth=rec.params.mass_m_earth,
-        teff_k=rec.host_star.teff_k,
-        metallicity=rec.params.assumed_metallicity,
+def test_hd189733b_routes_to_cached_picaso():
+    """Archive revisions to mass/radius/T_eq must not orphan the committed spectrum."""
+    chosen = router.choose_model(**_HD189733B, planet_id="hd-189733-b")
+    assert chosen.source == "picaso"
+    # The record states what was modelled: the spectrum's own metallicity, cloud-free.
+    assert chosen.metallicity == 1.0
+    assert "cloud-free" in chosen.cloud_state
+
+
+def test_picaso_label_never_claims_clouds_it_did_not_model():
+    # GJ 1214 b's parametric label is "partial cloud + haze"; its PICASO run is cloud-free.
+    chosen = router.choose_model(
+        equilibrium_temp_k=567.0, radius_r_earth=2.73, mass_m_earth=8.41,
+        semi_major_axis_au=0.0149, teff_k=3101.0, planet_id="gj-1214-b",
     )
+    assert chosen.source == "picaso"
+    assert chosen.cloud_state == PICASO_CLOUD_STATE
 
 
-# --- ANCHOR 2 (external truth): HD 189733 b's reflected light is BLUE (Hubble measured it) ---
 def test_hd189733b_picaso_spectrum_is_blue():
-    rec = _BY_ID["hd-189733-b"]
-    try:
-        p = _make_from_record(rec)
-    except ProviderUnavailable:
-        pytest.skip("HD 189733 b PICASO spectrum not cached")
+    """ANCHOR (external truth): HD 189733 b's reflected light is BLUE (Hubble measured it)."""
+    p = make_picaso(**_HD189733B, metallicity=1.0, planet_id="hd-189733-b")
     alb = p.geometric_albedo(np.array([450.0, 700.0]))
     assert alb[0] > alb[1], f"blue expected: A(450)={alb[0]:.3f} A(700)={alb[1]:.3f}"
 
 
+@needs_planets
 def test_hd189733b_true_colour_is_blue():
     rec = _BY_ID["hd-189733-b"]
     if rec.params.spectrum_source != "picaso":
-        pytest.skip("HD 189733 b not built with PICASO")
+        pytest.skip("planets.json predates the id-keyed PICASO cache; regenerate the data")
     r, g, b = rec.true_colour.srgb
     assert b > r, f"HD 189733 b should be blue (B>R), got {rec.true_colour.srgb}"
 
 
 # --- The whole point: PICASO differentiates hot Jupiters (parametric made them near-identical) ---
+@needs_planets
 def test_picaso_differentiates_hot_jupiters():
     ids = ["hd-189733-b", "51-peg-b", "hd-209458-b", "wasp-12-b", "wasp-43-b"]
     recs = [_BY_ID[i] for i in ids if i in _BY_ID]
@@ -61,11 +81,7 @@ def test_picaso_differentiates_hot_jupiters():
 
 
 def test_picaso_albedo_bounded():
-    rec = _BY_ID["hd-189733-b"]
-    try:
-        p = _make_from_record(rec)
-    except ProviderUnavailable:
-        pytest.skip("not cached")
+    p = make_picaso(**_HD189733B, metallicity=1.0, planet_id="hd-189733-b")
     alb = p.geometric_albedo(GRID_NM)
     assert alb.shape == GRID_NM.shape and np.all((alb >= 0) & (alb <= 1))
 
@@ -79,4 +95,4 @@ def test_unavailable_without_cache_or_venv(monkeypatch, tmp_path):
     monkeypatch.delenv("PICASO_OPACITY_DB", raising=False)
     with pytest.raises(ProviderUnavailable):
         make_picaso(equilibrium_temp_k=1200.0, radius_r_earth=12.0, mass_m_earth=300.0,
-                    teff_k=5500.0, metallicity=1.0)
+                    teff_k=5500.0, metallicity=1.0, planet_id="hd-189733-b")

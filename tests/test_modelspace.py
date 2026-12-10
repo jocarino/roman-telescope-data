@@ -135,6 +135,7 @@ def test_stripping_clouds_darkens_and_closing_them_brightens():
             base_albedo=albedo,
             star_flux=SUN_FLUX,
             base_colour_xyz=base.xyz,
+            base_luminance_y=base.luminance_y,
             eq_temp_k=110.0,
             radius_r_earth=11.2,
             mass_m_earth=318.0,
@@ -151,12 +152,14 @@ def test_rocky_worlds_get_no_metallicity_knobs():
     """A rocky world has no H/He envelope, so the giant mass-metallicity relation is
     meaningless for it — the pipeline stores None and the panel must not invent a value."""
     albedo = _albedo(CLOUDY_JUPITER)
+    pub = _published(albedo, SUN_FLUX)
     ids = {
         v.id
         for v in what_if_variants(
             base_albedo=albedo,
             star_flux=SUN_FLUX,
-            base_colour_xyz=_published(albedo, SUN_FLUX).xyz,
+            base_colour_xyz=pub.xyz,
+            base_luminance_y=pub.luminance_y,
             eq_temp_k=255.0,
             radius_r_earth=1.0,
             mass_m_earth=1.0,
@@ -169,12 +172,14 @@ def test_rocky_worlds_get_no_metallicity_knobs():
 def test_metallicity_knob_moves_an_ice_giant_toward_blue_green():
     """Deeper methane bands eat the red end. Asserted as a real channel shift, not a vibe."""
     albedo = _albedo(METHANE_NEPTUNE)
+    pub = _published(albedo, SUN_FLUX)
     variants = {
         v.id: v
         for v in what_if_variants(
             base_albedo=albedo,
             star_flux=SUN_FLUX,
-            base_colour_xyz=_published(albedo, SUN_FLUX).xyz,
+            base_colour_xyz=pub.xyz,
+            base_luminance_y=pub.luminance_y,
             eq_temp_k=47.0,
             radius_r_earth=3.9,
             mass_m_earth=17.1,
@@ -266,3 +271,28 @@ def test_true_anomaly_solves_keplers_equation():
             # Compare as angles: the residual wraps, so 2π and 0 are the same answer.
             residual = (recovered - mean + math.pi) % (2 * math.pi) - math.pi
             assert residual == pytest.approx(0.0, abs=1e-6)
+
+
+def test_cahoy_marks_sit_where_the_starlight_matches():
+    """Around a 0.01 L_sun star the 0.8 AU grid point gets the same light at 0.08 AU, so on a
+    planet at 0.1 AU its mark belongs at r/a = 0.8, not at 8."""
+    from pipeline.modelspace import cahoy_reference_points
+
+    pts = cahoy_reference_points(
+        star_flux=SUN_FLUX, semi_major_axis_au=0.1, radius_r_earth=11.2, metallicity=3.0,
+        ratio_range=(0.01, 100.0), luminosity_lsun=0.01,
+    )
+    if not pts:
+        pytest.skip("Cahoy grid not installed")
+    assert pts[0].au == 0.8 and pts[0].r_over_a == pytest.approx(0.8)
+
+
+def test_what_if_delta_e_counts_brightness():
+    """Same hue, three times brighter, is a visible difference — the score must say so."""
+    from colour import delta_E
+
+    from pipeline.modelspace import _true_lab
+
+    xyz = (0.57, 0.6, 0.65)  # a display-luminance swatch
+    de = delta_E(_true_lab(xyz, 0.15), _true_lab(xyz, 0.45), method="CIE 2000")
+    assert de > 10

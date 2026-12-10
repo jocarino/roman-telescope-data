@@ -1,17 +1,11 @@
-"""Derive a designer palette from a base colour: a 5-stop lightness ramp around the base
-hue, plus optional accents sampled from spectral features (e.g. the colour of the light in
-a specific wavelength window, like the methane band edge).
-"""
+"""Derive a designer palette from a base colour: a 5-stop lightness ramp around the base hue."""
 
 from __future__ import annotations
 
 import colorsys
 from dataclasses import dataclass
 
-import numpy as np
-
-from pipeline.colour.cie import ColourResult, reflected_flux_to_colour
-from pipeline.config import GRID_NM
+from pipeline.colour.cie import ColourResult
 
 # Five evenly spaced lightness stops across a fixed span. The ramp is a DERIVED design object:
 # it carries the planet's hue and chroma, but not its lightness, and no stop claims to BE the
@@ -53,19 +47,6 @@ def _with_lightness(hexcode: str, lightness: float) -> str:
     r, g, b = _hex_to_rgb01(hexcode)
     hue, _light, sat = colorsys.rgb_to_hls(r, g, b)
     return _rgb01_to_hex(colorsys.hls_to_rgb(hue, lightness, sat))
-
-
-def spectral_accent(
-    flux: np.ndarray, lo_nm: float, hi_nm: float, illuminant_flux: np.ndarray
-) -> PaletteStop:
-    """Colour of the reflected light restricted to a wavelength window — an accent that
-    literally shows the hue of a spectral feature."""
-    mask = (GRID_NM >= lo_nm) & (GRID_NM <= hi_nm)
-    windowed = np.where(mask, flux, 0.0)
-    colour = reflected_flux_to_colour(
-        windowed, method="full-spectrum", illuminant_flux=illuminant_flux, confidence="low"
-    )
-    return PaletteStop(hex=colour.hex, role="accent", source_nm=float((lo_nm + hi_nm) / 2))
 
 
 def derive_palette_from_hex(base_hex: str) -> list[PaletteStop]:

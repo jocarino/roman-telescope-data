@@ -142,6 +142,7 @@ def build_record(
         pin.provider,
         semi_major_axis_au=pin.params.semi_major_axis_au,
         metallicity=pin.params.assumed_metallicity,
+        luminosity_lsun=pin.host_star.luminosity_lsun,
     )
     phase_stops = []
     for deg in PHASE_ANGLES_DEG:

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pipeline.spectrum.base import ProviderUnavailable, SpectrumProvider
 from pipeline.spectrum.cahoy_grid import make_cahoy
 from pipeline.spectrum.parametric import model_for
-from pipeline.spectrum.picaso_model import make_picaso
+from pipeline.spectrum.picaso_model import PICASO_CLOUD_STATE, make_picaso
 
 
 @dataclass(frozen=True)
@@ -47,6 +47,8 @@ def choose_model(
     mass_m_earth: float | None,
     semi_major_axis_au: float | None,
     teff_k: float,
+    luminosity_lsun: float | None = None,
+    planet_id: str | None = None,
 ) -> ChosenModel:
     # The parametric model is always computed: it supplies the cloud-state / metallicity /
     # phase metadata AND is the final fallback provider. Mass feeds gravity + the
@@ -69,11 +71,22 @@ def choose_model(
                 semi_major_axis_au=semi_major_axis_au,
                 teff_k=teff_k,
                 metallicity=base.assumed_metallicity,
+                luminosity_lsun=luminosity_lsun,
+                planet_id=planet_id,
             )
+            # A cached PICASO spectrum was run at its own metallicity and cloud-free; record
+            # what was actually modelled, not the parametric model's guess.
+            if label == "picaso":
+                cloud_state = (
+                    base.cloud_state if "cloud-free" in base.cloud_state else PICASO_CLOUD_STATE
+                )
+                metallicity = getattr(provider, "metallicity", base.assumed_metallicity)
+            else:
+                cloud_state, metallicity = base.cloud_state, base.assumed_metallicity
             return ChosenModel(
                 provider=provider,
-                cloud_state=base.cloud_state,
-                metallicity=base.assumed_metallicity,
+                cloud_state=cloud_state,
+                metallicity=metallicity,
                 phase_angle_deg=base.phase_angle_deg,
                 source=label,
             )
