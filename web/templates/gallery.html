@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import provenance_badge, palette_strip, dice_icon, g %}
+{% from "macros.html" import provenance_badge, dice_icon, g %}
 {% block content %}
 <div x-data="{ intro: false }">
   <div class="site-head">
@@ -15,7 +15,7 @@
        home here rather than disappearing. #}
     <div class="intro-row">
       <span class="intro-lbl">Coverage</span>
-      <p>Modelling <strong>{{ n_modelled }}</strong> of the ~{{ known_total }} known
+      <p>Modelling <strong>{{ "{:,}".format(n_exoplanets) }}</strong> of the ~{{ "{:,}".format(known_total) }} known
         {{ g('exoplanet', 'exoplanets') }} — the nearest that pass our data-completeness gate.</p>
     </div>
     <div class="intro-row">
@@ -393,7 +393,7 @@
     </div>
   </div>
 
-  {# A way in that is not the grid. {{ n_modelled }} swatches is a lot to face from a standing
+  {# A way in that is not the grid. Thousands of swatches is a lot to face from a standing
      start, and the search box only helps someone who already has a planet in mind — this offers
      the newcomer a short walk instead. One line tall, because vertical space above the grid is
      the most expensive on the site: each tour is its own planets' colours (the same cover art
