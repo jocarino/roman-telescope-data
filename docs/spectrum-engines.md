@@ -55,8 +55,10 @@ Each CSV has two columns `wavelength_nm, geometric_albedo`. Grid-point selection
    Neptune-grid territory, and it stays above the 1×–30× midpoint until ~3.6 M_J.
 2. **Nearest point within the class** in (log-distance, log-metallicity) — so metallicity only
    picks 1× vs 3× (Jupiters) or 10× vs 30× (Neptunes). Distance is the **Sun-equivalent**
-   distance a/√L; when the orbit or the luminosity is unknown it comes from the model
-   temperature instead, (278.6 K / T)² AU.
+   distance a/√L. When the luminosity is unknown it falls back to the model temperature,
+   (278.6 K / T)² AU, or the raw orbit, whichever is colder (more distant) — both err warm,
+   since the raw orbit assumes a Sun-bright host and a wide companion's temperature can be
+   its own internal heat.
 
 The chosen spectrum is then interpolated onto the CIE grid. (Bilinear interpolation across the
 surrounding points is a straightforward upgrade from the v1 nearest-neighbour.) The migration

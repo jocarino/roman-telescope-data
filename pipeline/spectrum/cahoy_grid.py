@@ -222,16 +222,18 @@ def _grid_distance(
     equilibrium_temp_k: float | None,
 ) -> float:
     """Sun-equivalent distance used to pick a grid point: from the orbit + luminosity when both
-    are known; otherwise from the (model) temperature; the raw orbit only if that is all there
-    is. 2 AU (a mid-grid guess) only when nothing at all is known."""
-    have_t = equilibrium_temp_k is not None and equilibrium_temp_k > 0
+    are known. Without luminosity, both fallbacks err warm -- the raw orbit assumes a Sun-bright
+    host, and the temperature may be internal heat rather than starlight (a self-luminous wide
+    companion such as WD 0806-661 b) -- so take the colder (more distant) of the two that exist.
+    2 AU (a mid-grid guess) only when nothing at all is known."""
     if semi_major_axis_au is not None and luminosity_lsun is not None and luminosity_lsun > 0:
         return sun_equivalent_au(semi_major_axis_au, luminosity_lsun)
-    if have_t:
-        return sun_equivalent_au_from_temperature(equilibrium_temp_k)  # type: ignore[arg-type]
-    if semi_major_axis_au is not None:
-        return semi_major_axis_au
-    return 2.0
+    candidates = []
+    if equilibrium_temp_k is not None and equilibrium_temp_k > 0:
+        candidates.append(sun_equivalent_au_from_temperature(equilibrium_temp_k))
+    if semi_major_axis_au is not None and semi_major_axis_au > 0:
+        candidates.append(semi_major_axis_au)
+    return max(candidates) if candidates else 2.0
 
 
 def make_cahoy(

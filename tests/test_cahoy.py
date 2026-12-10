@@ -155,3 +155,11 @@ def test_missing_luminosity_uses_temperature_distance():
     p = _cahoy_or_skip(semi_major_axis_au=0.88, metallicity=3.0, luminosity_lsun=None,
                        equilibrium_temp_k=65.0, mass_m_earth=317.8)
     assert p._point.dist_au == 10.0
+
+
+def test_missing_luminosity_wide_orbit_stays_cold():
+    """A self-luminous wide companion (WD 0806-661 b-like: ~2500 AU, internal heat ~300 K, no
+    host luminosity) must not be pulled to a warm grid point by its internal temperature."""
+    p = _cahoy_or_skip(semi_major_axis_au=2500.0, metallicity=3.0, luminosity_lsun=None,
+                       equilibrium_temp_k=300.0, mass_m_earth=2400.0)
+    assert p._point.dist_au == 10.0
