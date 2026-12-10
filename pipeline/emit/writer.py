@@ -38,9 +38,12 @@ def _instrument_header(inst: Instrument) -> InstrumentHeader:
 
 def write_planets(
     records: list[PlanetRecord], generated_at: str, out: Path = DEFAULT_OUT,
-    *, archive_snapshot: dict | None = None,
+    *, archive_snapshot: dict | None = None, inherited_upstream: dict | None = None,
 ) -> Path:
-    provenance = build_provenance(planet_count=len(records), generated_at=generated_at).as_dict()
+    provenance = build_provenance(
+        planet_count=len(records), generated_at=generated_at,
+        inherited_upstream=inherited_upstream,
+    ).as_dict()
     if archive_snapshot is not None:
         provenance["archive_snapshot"] = archive_snapshot
     doc = PlanetsFile(

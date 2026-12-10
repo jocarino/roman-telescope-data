@@ -64,6 +64,12 @@ jobs:
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
             -f context='data/RELEASE names a fetchable release' -f state=pending \
             -f target_url="$RUN_URL" >/dev/null
+          # The `Test suite` job below only runs on pull_request, which bot PRs never get
+          # (or get held for approval). This run tests the same SHA, so it reports that context
+          # too -- otherwise making `Test suite` required would block every data PR.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f context='Test suite' -f state=pending \
+            -f target_url="$RUN_URL" >/dev/null
           echo "started=true" >> "$GITHUB_OUTPUT"
 
       - name: Is the pinned release published and downloadable?
@@ -118,6 +124,7 @@ jobs:
           version: "0.13.7"
 
       - name: Test the published catalogue
+        id: tests
         if: github.event_name == 'workflow_dispatch'
         run: |
           uv sync --frozen
@@ -130,11 +137,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.sha }}
           OUTCOME: ${{ job.status }}
+          TESTS: ${{ steps.tests.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           case "$OUTCOME" in success) state=success ;; failure) state=failure ;; *) state=error ;; esac
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
             -f context='data/RELEASE names a fetchable release' -f state="$state" \
+            -f target_url="$RUN_URL" >/dev/null
+          # `Test suite` reflects the pytest step alone; skipped (an earlier step failed) is an
+          # error, never a pass.
+          case "$TESTS" in
+            success) tstate=success; desc='pytest passed on this commit' ;;
+            failure) tstate=failure; desc='pytest failed on this commit' ;;
+            *) tstate=error; desc='tests did not run: an earlier check failed' ;;
+          esac
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f context='Test suite' -f state="$tstate" -f description="$desc" \
             -f target_url="$RUN_URL" >/dev/null
 
       # Only ever fires on failure. This repository's notification discipline (see the newswatch
@@ -168,7 +186,9 @@ jobs:
           printf '%s' "$text" | python3 scripts/send_telegram.py
 
   # Code PRs need the suite too. A separate job so the required check above keeps its name and
-  # meaning; make "Test suite" required in branch protection to block merges on it.
+  # meaning. Bot data PRs get no pull_request run here; the dispatched validation above posts a
+  # `Test suite` commit status for them instead, so "Test suite" can be made required in branch
+  # protection (as a status from GitHub Actions) without blocking automatic data merges.
   tests:
     name: Test suite
     if: github.event_name == 'pull_request'

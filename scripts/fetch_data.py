@@ -6,7 +6,13 @@ code-only: each pipeline run's planets.json is uploaded as a release asset
 
 No-op when data/planets.json already exists (local checkouts have the real file on
 disk), unless that file was stamped by a different release than data/RELEASE names: then it
-is a stale copy of published data and is replaced. An unstamped local build is never touched.
+is a stale copy of published data and is replaced. An unstamped local build is never touched;
+a file that does not parse at all (a truncated download) is re-fetched.
+
+Worktrees usually symlink data/planets.json to the main checkout's file. A re-fetch never
+writes through that link -- an older worktree pinning an older release would otherwise
+overwrite main's (and every other worktree's) catalogue. The link is replaced by a regular
+file in this checkout instead, and the shared file is left alone.
 Public repos download via the browser URL; set GH_TOKEN for private repos
 (the script then goes through the API asset endpoint). Stdlib only — runs in the
 slim Docker build stage with no extra dependencies.
@@ -33,11 +39,20 @@ def _get(url: str, token: str | None, accept: str) -> bytes:
         return resp.read()
 
 
-def _local_release_tag() -> str | None:
+_CORRUPT = object()  # sentinel: the local file exists but is not a readable planets.json
+
+
+def _local_release_tag() -> str | None | object:
+    """The release stamped into the local file; None for an unstamped local build, or
+    `_CORRUPT` when the file cannot be read as JSON at all (which must not pass for a build)."""
     try:
-        return (json.loads(DATA.read_text()).get("provenance") or {}).get("release_tag")
-    except (OSError, ValueError, AttributeError):
-        return None
+        doc = json.loads(DATA.read_text())
+    except (OSError, ValueError):
+        return _CORRUPT
+    if not isinstance(doc, dict):
+        return _CORRUPT
+    prov = doc.get("provenance")
+    return prov.get("release_tag") if isinstance(prov, dict) else None
 
 
 def main() -> None:
@@ -48,11 +63,14 @@ def main() -> None:
     tag = RELEASE_FILE.read_text().strip()
     if DATA.exists():
         local = _local_release_tag()
-        if local in (None, tag):
+        if local is _CORRUPT:
+            print(f"{DATA} is not readable JSON (truncated or corrupt); re-fetching {tag}.")
+        elif local in (None, tag):
             print(f"{DATA} already present ({DATA.stat().st_size / 1e6:.1f} MB, "
                   f"release {local or 'unpublished local build'}); nothing to fetch.")
             return
-        print(f"{DATA} is from release {local}, but {RELEASE_FILE} pins {tag}; re-fetching.")
+        else:
+            print(f"{DATA} is from release {local}, but {RELEASE_FILE} pins {tag}; re-fetching.")
     token = os.environ.get("GH_TOKEN") or None
 
     if token:
@@ -70,11 +88,16 @@ def main() -> None:
         )
 
     DATA.parent.mkdir(parents=True, exist_ok=True)
-    target = Path(os.path.realpath(DATA))  # a symlinked data file is replaced at its target
-    tmp = target.with_name(f".{target.name}.tmp")
+    # Write beside DATA itself, never at a symlink's target: os.replace swaps the LINK for a
+    # regular file, so a worktree's shared link to main's catalogue is detached, not overwritten.
+    linked = DATA.is_symlink()
+    tmp = DATA.with_name(f".{DATA.name}.tmp")
     tmp.write_bytes(blob)
-    os.replace(tmp, target)
+    os.replace(tmp, DATA)
     print(f"Fetched {DATA} from release {tag} ({len(blob) / 1e6:.1f} MB).")
+    if linked:
+        print(f"  {DATA} was a symlink to a shared file; it is now a local copy for this "
+              "checkout, and the shared file was left untouched.")
 
 
 if __name__ == "__main__":

@@ -195,13 +195,37 @@ class Provenance:
         return asdict(self)
 
 
-def build_provenance(*, planet_count: int, generated_at: str | None = None) -> Provenance:
-    """Assemble the header block from what this process actually did."""
+def _inherited_queries(upstream: dict | None) -> list[QueryRecord]:
+    """The queries an existing file's header says it was built from."""
+    names = set(QueryRecord.__dataclass_fields__)
+    return [
+        QueryRecord(**{k: v for k, v in q.items() if k in names})
+        for q in (upstream or {}).get("queries") or ()
+        if isinstance(q, dict) and names <= q.keys()
+    ]
+
+
+def build_provenance(
+    *, planet_count: int, generated_at: str | None = None, inherited_upstream: dict | None = None,
+) -> Provenance:
+    """Assemble the header block from what this process actually did.
+
+    `inherited_upstream` is the `upstream` block of a file this build is merged INTO
+    (`pipeline build --merge-into`): most of its planets came from those older queries, so they
+    stay in the record and `snapshot_at` remains the oldest input, not today's one-planet fetch.
+    """
     from pipeline.config import PIPELINE_VERSION, SCHEMA_VERSION
     from pipeline.drift import GATE_VERSION
 
-    queries = recorded_queries()
+    queries = _inherited_queries(inherited_upstream)
+    for q in recorded_queries():
+        if not any(p.adql == q.adql and p.fetched_at == q.fetched_at for p in queries):
+            queries.append(q)
     stamps = sorted(q.fetched_at for q in queries if q.fetched_at)
+    # An older header may carry a snapshot_at without the queries behind it; it still bounds.
+    old_snapshot = (inherited_upstream or {}).get("snapshot_at")
+    if old_snapshot:
+        stamps = sorted([*stamps, old_snapshot])
     return Provenance(
         generated_at=generated_at or _now_iso(),
         schema_version=SCHEMA_VERSION,

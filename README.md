@@ -569,7 +569,10 @@ These rules keep the refresh safe:
   `workflow_dispatch` check suite that GitHub never attaches to the PR, so rulesets ignore them —
   PR #71 sat BLOCKED for a week behind a green check. Validation therefore posts the required
   context as a **commit status** on the tested SHA, which belongs to the commit rather than a
-  suite and carries the GitHub Actions app identity branch protection requires.
+  suite and carries the GitHub Actions app identity branch protection requires. The same run
+  also posts a `Test suite` status from its pytest step, because the `Test suite` job itself only
+  runs on `pull_request` events, which bot PRs don't get; that is what makes it safe to mark
+  `Test suite` required without blocking every automatic data PR.
   Each probe updates and re-dispatches a pending data PR, so a failed or older refresh can retry
   without creating duplicate releases, and fails with a Telegram alert if any data PR has been
   open for over a day. Successful refreshes and no-change runs stay silent.
