@@ -9,9 +9,10 @@ spectrum) and **as Roman would see it** (reconstructed from the three Roman Coro
 flight bands, both computed at quadrature — a coronagraph never sees full phase) — the
 signature feature is how much colour identity survives that filter set.
 
-The production catalog models **5,773 planets** — every confirmed exoplanet in the NASA
-Exoplanet Archive that passes the data-completeness gate; the rest are excluded because no
-colour could honestly be derived from what the Archive knows about them.
+The production catalog models **about 5,900 planets** — every confirmed exoplanet in the NASA
+Exoplanet Archive that passes the data-completeness gate, plus the five solar-system anchors;
+the rest are excluded because no colour could honestly be derived from what the Archive knows
+about them. (The exact count moves with each weekly data release; the gallery shows it.)
 
 See `CLAUDE.md` for the domain background and the full architecture; plans and runbooks
 live in `docs/`.
@@ -113,7 +114,7 @@ production ships relative `og:image` URLs and no sitemap.
 ### Visitor analytics (PostHog, off by default)
 
 The questions worth asking here aren't "how many hits" — they're *does anyone flip the Roman
-switch, does the phase slider get dragged, which of the 5,773 worlds do people actually open,
+switch, does the phase slider get dragged, which of the thousands of worlds do people actually open,
 and do the Roman colours get copied as often as the true ones*. Those are events, so the site
 uses PostHog rather than a pageview counter.
 
@@ -278,7 +279,10 @@ python3 tools/exohub.py mprocs          # one labelled pane per worktree, in mpr
 ```
 
 - **Stable ports.** `main` always gets `8799`; every other worktree hashes its branch name to a
-  fixed slot in `8800–8889`, so a given worktree keeps the same port run to run.
+  fixed slot in `8800–8889`, so a given worktree keeps the same port run to run. Assignments
+  persist first-come in the shared git dir (`exohub-ports.json`), so a new branch whose hash
+  collides probes past an existing worktree instead of taking its port. `serve --build` builds
+  with `uv run python` when `uv` is on PATH (bare `python3` has no Jinja2).
 - **A branch badge on every page.** `serve` stamps a small `▟ <worktree> :<port>` badge (bottom-left,
   a different accent per worktree) into each served page, so the *browser tab itself* tells you
   which worktree you're looking at. Click it to hide.
@@ -621,6 +625,7 @@ the data had moved past. Each one contradicted something already sitting in the 
 uv run python tools/factcheck.py docs README.md          # the public docs
 uv run python tools/factcheck.py ../notes --repo .       # any prose, against this repo
 uv run python tools/factcheck.py --json docs             # for CI
+uv run python tools/factcheck.py --no-data docs          # paths/symbols only, no planets.json
 ```
 
 It treats the source tree and `planets.json` as the ground truth and reports where prose disagrees:
@@ -628,7 +633,9 @@ a **path or `CONSTANT` that doesn't exist** (with the file it probably moved to)
 the catalogue** (or catalogued under a different label, so a reader's search fails), a **colour word
 that contradicts the planet's own swatch**, a **count** that has drifted, and — the one case it
 cannot decide — a **measurement stated with no citation, limit or hedge beside it**, listed so a
-human settles it deliberately. Exit status is 1 if any error survives.
+human settles it deliberately. Exit status is 1 if any error survives — and also when
+`planets.json` is missing, because a run that skipped the name, colour and count checks is not a
+pass; `--no-data` opts out of those checks on purpose.
 
 Two rules keep it usable. It is deliberately quiet about honest English: "about 5,700 worlds" is
 rounding, not error, and a hedged or wished-for colour is not a claim. And it never re-implements

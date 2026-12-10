@@ -272,3 +272,62 @@ def test_a_run_without_the_pipeline_fails_instead_of_passing_clean(tmp_path, cap
     code = factcheck.main([str(doc), "--data", str(data)])
     assert code == 1
     assert "colour claims are NOT checked" in capsys.readouterr().out
+
+
+# --- review fixes ---------------------------------------------------------------------------
+
+def test_a_missing_dataset_fails_the_run_instead_of_passing_clean(tmp_path, capsys):
+    """With planets.json absent, "TrES-2 b is near-black." used to exit 0: nothing was checked."""
+    doc = tmp_path / "draft.md"
+    doc.write_text("TrES-2 b is near-black.")
+    code = factcheck.main([str(doc), "--data", str(tmp_path / "nonexistent.json")])
+    assert code == 1
+    assert "did NOT run" in capsys.readouterr().out
+
+
+def test_no_data_is_an_explicit_opt_out(tmp_path, capsys):
+    doc = tmp_path / "draft.md"
+    doc.write_text("TrES-2 b is near-black.")
+    code = factcheck.main([str(doc), "--data", str(tmp_path / "nonexistent.json"), "--no-data"])
+    assert code == 0
+    assert "--no-data" in capsys.readouterr().out
+
+
+def test_american_spelling_ties_a_count_to_our_data(catalogue, tmp_path):
+    catalogue.counts["planets"] = 5764
+    findings = _run("The production catalog models 5,999 planets.", catalogue, tmp_path)
+    counts = [f for f in findings if f.check == "count"]
+    assert counts and counts[0].severity == "error"
+
+
+def test_an_ignored_runtime_path_is_not_a_stale_reference(catalogue, tmp_path):
+    """`data/cache/` is ignored runtime state; a fresh checkout not having it is normal."""
+    findings = _run("Overflow lands in `data/cache/newswatch-overflow.json`.", catalogue, tmp_path)
+    assert "code-ref" not in _checks(findings)
+    still = _run("Overflow lands in `data/nope-not-here.json`.", catalogue, tmp_path)
+    assert "code-ref" in _checks(still)
+
+
+def _hd189733(tmp_path: Path) -> factcheck.Catalogue:
+    path = tmp_path / "p.json"
+    path.write_text(json.dumps({"planets": [
+        _record("HD 189733 b", "#2f6fd0", [47, 111, 208])]}))
+    return factcheck.load_catalogue(path)
+
+
+def test_a_host_star_is_not_judged_by_its_planets_colour(tmp_path):
+    """"HD 189733" resolved to HD 189733 b, so the star's description was read as the planet's."""
+    cat = _hd189733(tmp_path)
+    findings = _run("HD 189733 is an orange K dwarf.", cat, tmp_path)
+    assert "colour-claim" not in _checks(findings)
+    wrong = _run("HD 189733 b is orange.", cat, tmp_path)
+    assert "colour-claim" in _checks(wrong)
+
+
+def test_an_agreeing_colour_word_does_not_hide_a_contradicting_one(tmp_path):
+    cat = _hd189733(tmp_path)
+    findings = _run("Its swatch is blue, unlike HD 189733 b which renders orange.", cat, tmp_path)
+    colour = [f for f in findings if f.check == "colour-claim"]
+    assert colour and "orange" in colour[0].message
+    fine = _run("HD 189733 b renders blue, not the orange you might expect.", cat, tmp_path)
+    assert "colour-claim" not in _checks(fine)

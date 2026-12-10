@@ -1687,6 +1687,12 @@ def notify_items(tg: Telegram, surfaced: list[Item], catalogue: Catalogue, base:
         target = resolve_target(it, catalogue)
         text = alert_text(it, target, base, now=now, playbook=playbook)
         tg.message(text)
+        # The alert is out the moment the message lands. Record it now, before the optional
+        # attachment: if the document upload fails, the run still fails loudly, but the next
+        # run must not re-send an alert the reader already has.
+        sent += 1
+        if delivered is not None:
+            delivered.append(it)
         # An alert that overflows is truncated by Telegram, which would silently cut the
         # scaffolds off the end. Attach the full briefing in that case whether asked or not.
         if attach or not alert_fits(text):
@@ -1697,9 +1703,6 @@ def notify_items(tg: Telegram, surfaced: list[Item], catalogue: Catalogue, base:
             caption = ("Full briefing." if attach
                        else "The alert overflowed Telegram's limit — full briefing attached.")
             tg.document(fname, f"```\n{body}\n```\n", caption=caption)
-        sent += 1
-        if delivered is not None:
-            delivered.append(it)
 
     if stock:
         tg.message(digest_text(stock, catalogue, now=now))

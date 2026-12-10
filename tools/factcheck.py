@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -90,6 +91,10 @@ class Catalogue:
     by_key: dict[str, dict] = field(default_factory=dict)      # normalised name -> record
     display: dict[str, str] = field(default_factory=dict)      # normalised name -> display name
     prefixes: set[str] = field(default_factory=set)            # "WASP", "HD", "Kepler", ...
+    #: Keys that are a planet's *own* name. `by_key` also holds host-star names (so "HD 189733"
+    #: is a known object), but a host resolves to its first planet, whose colour is not the
+    #: star's — only these keys can carry a colour claim.
+    planet_keys: set[str] = field(default_factory=set)
     counts: dict[str, int] = field(default_factory=dict)
     loaded: bool = False
 
@@ -147,6 +152,7 @@ def load_catalogue(data_path: Path | None) -> Catalogue:
             continue
         cat.by_key[_norm(name)] = rec
         cat.display[_norm(name)] = name
+        cat.planet_keys.add(_norm(name))
         host = (rec.get("host_star") or {}).get("name")
         if host:
             cat.by_key.setdefault(_norm(host), rec)
@@ -214,6 +220,10 @@ def check_paths(line: str, lineno: int, path: Path, repo: Path,
             continue
         if (repo / ref).exists() or (path.parent / ref).exists():
             continue
+        # A gitignored path (`data/cache/...`) is runtime state: absent from a fresh checkout
+        # by design, so its absence says nothing about the prose.
+        if _git_ignored(repo, ref):
+            continue
         # A path that is plainly someone else's (an npm package, a URL fragment) is not a claim
         # about this repo. Only flag paths whose first segment is a directory we actually have.
         first = ref.split("/")[0]
@@ -226,6 +236,22 @@ def check_paths(line: str, lineno: int, path: Path, repo: Path,
         out.append(Finding(str(path), lineno, "code-ref", "error",
                            f"`{ref}` does not exist in the repo{hint}", line.strip()))
     return out
+
+
+_IGNORED_CACHE: dict[tuple[Path, str], bool] = {}
+
+
+def _git_ignored(repo: Path, ref: str) -> bool:
+    """True if git would ignore `ref` in `repo`. Outside a git checkout, nothing is ignored."""
+    key = (repo, ref)
+    if key not in _IGNORED_CACHE:
+        try:
+            proc = subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", "--no-index",
+                                   "--", ref], capture_output=True, check=False)
+            _IGNORED_CACHE[key] = proc.returncode == 0
+        except OSError:
+            _IGNORED_CACHE[key] = False
+    return _IGNORED_CACHE[key]
 
 
 def index_basenames(roots: list[Path]) -> dict[str, list[str]]:
@@ -378,8 +404,14 @@ def check_colour_claims(line: str, lineno: int, path: Path, cat: Catalogue) -> l
     out: list[Finding] = []
     seen: set[str] = set()
     for sentence in _SENTENCES.split(line):
-        for raw, span in _object_candidates_spanned(sentence, cat.prefixes):
-            rec = cat.by_key.get(_norm(raw)) or cat.by_key.get(_norm(_expand(raw)))
+        spanned = _object_candidates_spanned(sentence, cat.prefixes)
+        for raw, span in spanned:
+            others = [s for _, s in spanned if s != span]
+            # Only a planet's own name: "HD 189733 is an orange K dwarf" is about the star, and
+            # judging it against HD 189733 b's swatch reported a false error.
+            key = next((k for k in (_norm(raw), _norm(_expand(raw))) if k in cat.planet_keys),
+                       None)
+            rec = cat.by_key[key] if key is not None else None
             if rec is None or rec["name"] in seen:
                 continue
             actual = _family(rec)
@@ -388,8 +420,8 @@ def check_colour_claims(line: str, lineno: int, path: Path, cat: Catalogue) -> l
             # The colour word has to be talking about *this* planet: near the name, in the same
             # sentence. Without that, one long line naming four planets and mentioning molten
             # iron reports four wrong colours.
-            near = _colour_words_near(sentence, span)
-            if not near or any(actual in _COLOUR_WORDS[w] for w in near):
+            word = _colour_word_for(sentence, span, others)
+            if word is None or actual in _COLOUR_WORDS[word]:
                 continue
             # A sentence that says the colour is unknown, wished-for or surprising is not
             # claiming it. Hedges are how this project writes honestly; do not punish them.
@@ -399,7 +431,7 @@ def check_colour_claims(line: str, lineno: int, path: Path, cat: Catalogue) -> l
             shown = (rec.get("true_colour") or {}).get("hex", "?")
             out.append(Finding(str(path), lineno, "colour-claim", "error",
                                f"{rec['name']} renders {shown} ({actual}); this sentence calls "
-                               f"it {'/'.join(sorted(near))}", sentence.strip()))
+                               f"it {word}", sentence.strip()))
     return out
 
 
@@ -431,15 +463,32 @@ _NOT_THE_PLANET = re.compile(
     r"gradient|overlay|panel|swatch card|chrome|starfield|sky|space)\b", re.IGNORECASE)
 
 
-def _colour_words_near(sentence: str, span: tuple[int, int]) -> set[str]:
+def _colour_word_for(sentence: str, span: tuple[int, int],
+                     others: list[tuple[int, int]]) -> str | None:
+    """The one colour word describing the object at `span`, or None.
+
+    Any word within reach used to count, so "Its swatch is blue, unlike HD 189733 b which
+    renders orange" passed: the agreeing "blue" hid the contradicting "orange". Prose puts the
+    predicate after the name, so take the first colour word after it — stopping at the next
+    object, whose words are its own — and fall back to the nearest one before it.
+    """
     start, end = span
-    left = max(0, start - _COLOUR_WINDOW)
-    window = sentence[left:end + _COLOUR_WINDOW]
-    words = set()
-    for m in _COLOUR_RE.finditer(window):
-        if _NOT_THE_PLANET.match(window[m.end():m.end() + 24]):
+    after_stop = min([s for s, _ in others if s >= end] + [end + _COLOUR_WINDOW, len(sentence)])
+    before_stop = max([e for _, e in others if e <= start] + [start - _COLOUR_WINDOW, 0])
+    after = _colour_words(sentence, end, after_stop)
+    if after:
+        return after[0]
+    before = _colour_words(sentence, before_stop, start)
+    return before[-1] if before else None
+
+
+def _colour_words(sentence: str, lo: int, hi: int) -> list[str]:
+    """Colour words in sentence[lo:hi], in order, skipping ones that describe the page."""
+    words = []
+    for m in _COLOUR_RE.finditer(sentence, lo, hi):
+        if _NOT_THE_PLANET.match(sentence[m.end():m.end() + 24]):
             continue
-        words.add(m.group(1).lower())
+        words.append(m.group(1).lower())
     return words
 
 
@@ -473,8 +522,9 @@ _NOT_A_COUNT = re.compile(
     r"(?:behind|ahead|short|more|fewer|missing))", re.IGNORECASE)
 #: Only a sentence that ties its number to *our* data can be judged wrong against our data.
 _OUR_DATASET = re.compile(
-    r"\b(the site ships|we ship|the dataset|planets\.json|the gallery|the catalogue ships|"
-    r"our catalogue|the site (?:has|holds|covers))\b", re.IGNORECASE)
+    r"\b(the site ships|we ship|the dataset|planets\.json|the gallery|"
+    r"the catalog(?:ue)? (?:ships|has|holds|covers|models|contains)|our catalog(?:ue)?|"
+    r"(?:the )?production catalog(?:ue)?|the site (?:has|holds|covers))\b", re.IGNORECASE)
 
 
 def check_counts(line: str, lineno: int, path: Path, cat: Catalogue) -> list[Finding]:
@@ -601,6 +651,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="markdown files or directories to check")
     ap.add_argument("--data", default=str(REPO_ROOT / "data" / "planets.json"),
                     help="planets.json to check names, colours and counts against")
+    ap.add_argument("--no-data", action="store_true",
+                    help="run without planets.json on purpose: name, colour and count checks "
+                         "are skipped and a missing dataset is not an error")
     ap.add_argument("--repo", default=str(REPO_ROOT), help="source tree paths are resolved against")
     ap.add_argument("--severity", default="warn", choices=["error", "warn", "info"],
                     help="lowest severity to report")
@@ -609,8 +662,12 @@ def main(argv: list[str] | None = None) -> int:
 
     repo = Path(args.repo).resolve()
     data_path = Path(args.data)
-    cat = load_catalogue(data_path)
-    crippled = cat.loaded and not _pipeline_importable()
+    cat = Catalogue() if args.no_data else load_catalogue(data_path)
+    # A missing dataset used to stand the name/colour/count checks down and exit 0 — a clean
+    # run that had checked nothing. Without the data the run is crippled unless that was asked
+    # for with --no-data.
+    no_data = not cat.loaded and not args.no_data
+    crippled = no_data or (cat.loaded and not _pipeline_importable())
     files = collect_files(args.targets or ["docs", "README.md"])
 
     # "Did you mean" looks in the repo and in the doc tree being checked, because the private
@@ -631,12 +688,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps({"files_checked": len(files), "catalogue_loaded": cat.loaded,
                           "alias_expansion": _EXPAND_AVAILABLE,
-                          "pipeline_missing": crippled, "counts": cat.counts,
+                          "data_missing": no_data,
+                          "pipeline_missing": crippled and not no_data, "counts": cat.counts,
                           "findings": [f.to_json() for f in findings]}, indent=2))
     else:
-        if not cat.loaded:
-            print(f"note: {data_path} not found — name, colour and count checks stood down.\n")
-        if crippled:
+        if no_data:
+            print(f"note: {data_path} not found — name, colour and count checks did NOT run, "
+                  "so this run fails. Fetch it (`uv run python scripts/fetch_data.py`) or pass "
+                  "--no-data to check paths and symbols only.\n")
+        elif args.no_data:
+            print("note: --no-data — name, colour and count checks skipped.\n")
+        elif crippled:
             # Without it, "47 UMa b" reads as an unknown object and colour claims go unchecked:
             # the run over-reports names and under-reports colours. Say so, and fail below.
             print("note: the pipeline is not importable, so Archive abbreviations are not "
