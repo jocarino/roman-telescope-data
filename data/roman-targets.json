@@ -20,13 +20,13 @@
 
   "mission": {
     "name": "Nancy Grace Roman Space Telescope",
-    "launch_utc": "2026-08-30T11:20:00Z",
-    "launch_display": "30 August 2026, 07:20 EDT",
+    "launch_utc": "2026-08-30T11:26:00Z",
+    "launch_display": "30 August 2026, 07:26 EDT",
     "vehicle": "Falcon Heavy",
     "site": "Kennedy Space Center, LC-39A",
-    "launch_note": "NASA set this date in June 2026, pulling the launch roughly eight months ahead of its earlier commitment of no later than May 2027.",
-    "after_launch": "The coronagraph is a technology demonstration, switched on after commissioning rather than on day one. NASA has not published fixed dates for individual target observations, so this board counts down to the launch — the one date that is announced — and nothing more.",
-    "source_url": "https://science.nasa.gov/mission/roman-space-telescope/"
+    "launch_note": "Roman lifted off at 07:26 EDT on 30 August 2026, roughly eight months ahead of NASA's earlier commitment of no later than May 2027.",
+    "after_launch": "The coronagraph first saw starlight on 22 September 2026, during commissioning. Commissioning data has been public in NASA's MAST archive since 8 December 2026, but for the coronagraph that means raw images of calibration stars only, not science-quality data, and no planets. NASA has not published dates for individual target observations, so this clock counts the time since launch and nothing more. The board is waiting on observations, not on the rocket.",
+    "source_url": "https://science.nasa.gov/mission/roman-space-telescope/roman-launch/"
   },
 
   "instrument": {
