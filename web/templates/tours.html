@@ -13,7 +13,7 @@
     <button class="info-x" @click="intro = false" aria-label="Close">&times;</button>
     <div class="intro-row">
       <span class="intro-lbl">The idea</span>
-      <p>{{ n_planets }} planets is a lot to face from a standing start. A tour is a handful of
+      <p>{{ '{:,}'.format(n_planets) }} exoplanets is a lot to face from a standing start. A tour is a handful of
         them in a deliberate order, one screen at a time, each with a plain-English reason for
         being there. Ten minutes, no background required.</p>
     </div>

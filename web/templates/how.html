@@ -19,8 +19,9 @@
     <h1>How we get the colours</h1>
   </div>
   <p class="subhead lede">No telescope has ever photographed these planets in colour — most have
-    never been seen as more than a wobble in their star's light. Every swatch on this site is a
-    <strong>physics prediction</strong>: we model the light each planet reflects, light it with
+    never been seen as more than a wobble in their star's light. Every exoplanet swatch on this
+    site is a <strong>physics prediction</strong> (the five solar-system worlds, below, are the
+    exception: their spectra were measured): we model the light each planet reflects, light it with
     its own star, and convert the result to a colour exactly the way a human eye would.
     Four steps, from starlight to hex code — plus the one place we can check the whole thing
     against a real measured spectrum.</p>
@@ -361,7 +362,7 @@
       of the planet's colour identity Roman's filter set preserves.</p>
     <svg class="dg" viewBox="0 0 560 188" role="img"
       data-teach="bands" data-plot="40,540,140,30" data-nm="380,900"
-      aria-label="Roman's three supported bandpasses cover 575 to 825 nm; below 575 nm it is blind">
+      aria-label="Roman's three supported bandpasses span roughly 546 to 866 nm; bluer than about 546 nm it is blind">
       <defs>
         <pattern id="dg-hatch" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">
           <line x1="0" y1="0" x2="0" y2="7" stroke="#2a3140" stroke-width="2"/>
@@ -393,9 +394,10 @@
         the instrument but was never characterised on the ground, so it is not a supported
         observing mode and is not modelled here. To get a colour back we interpolate the three
         samples across the
-        visible grid and re-run step&nbsp;3. Below 575&nbsp;nm Roman receives <strong>zero
-        information</strong> — precisely the blue-violet region where many of these planets
-        live — so the reconstruction holds the spectrum flat there rather than inventing data.
+        visible grid and re-run step&nbsp;3. Roman has <strong>no band bluer than about
+        546&nbsp;nm</strong> (the blue edge of the 575&nbsp;nm filter) — precisely the
+        blue-violet region where many of these planets live — so below the 575&nbsp;nm band
+        centre the reconstruction holds the spectrum flat rather than inventing data.
         That honesty is why blue planets lose the most colour in the Roman view. For Roman's
         ~dozen {{ g('tech-demo-target', 'tech-demo targets') }}, real measured
         {{ g('photometry') }} will one day replace the {{ g('simulated') }}

@@ -69,3 +69,47 @@ def test_build_refuses_to_wipe_cwd_ancestors_home_or_root(bad):
 def test_build_accepts_a_normal_output_dir(tmp_path):
     _refuse_unsafe_out(tmp_path / "dist")
     _refuse_unsafe_out(Path("dist"))
+
+
+def test_earth_at_zero_distance_still_says_solar_system():
+    earth = _record(provenance="measured-albedo", params={"distance_pc": 0.0})
+    assert "In our own solar system" in _card_spec(earth).facts
+
+
+_REPO = Path(__file__).resolve().parent.parent
+
+
+@pytest.mark.parametrize(
+    "bad", ["web", "web/templates", "web/newdir", "pipeline", "data", "tests", "web/build.py"]
+)
+def test_build_refuses_tracked_repo_dirs(bad):
+    """`--out web` would rmtree the templates; `--out data` the catalogue."""
+    with pytest.raises(ValueError, match="tracked|catalogue"):
+        _refuse_unsafe_out(_REPO / bad)
+
+
+def test_build_refuses_a_dir_holding_the_planets_file(tmp_path):
+    pj = tmp_path / "cat" / "planets.json"
+    with pytest.raises(ValueError, match="catalogue"):
+        _refuse_unsafe_out(tmp_path / "cat", planets_json=pj)
+    with pytest.raises(ValueError):
+        _refuse_unsafe_out(tmp_path, planets_json=pj)
+    _refuse_unsafe_out(tmp_path / "dist", planets_json=pj)
+
+
+def test_build_refuses_the_repo_root_and_its_parents():
+    for bad in (_REPO, _REPO.parent):
+        with pytest.raises(ValueError):
+            _refuse_unsafe_out(bad)
+
+
+def test_build_allows_untracked_dist_dirs_in_the_repo():
+    _refuse_unsafe_out(_REPO / "dist")
+    _refuse_unsafe_out(_REPO / "dist-preview")
+
+
+def test_build_falls_back_to_known_source_dirs_without_git(monkeypatch):
+    monkeypatch.setattr("web.build._tracked_paths", lambda repo: None)
+    with pytest.raises(ValueError):
+        _refuse_unsafe_out(_REPO / "web")
+    _refuse_unsafe_out(_REPO / "dist")
