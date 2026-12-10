@@ -30,6 +30,7 @@ import json
 import os
 import shutil
 import statistics
+import subprocess
 import time
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
@@ -598,8 +599,11 @@ def _card_spec(rec: PlanetRecord) -> CardSpec:
     facts = [TYPE_LABELS.get(ptype, "Unknown type")]
     if rec.params.equilibrium_temp_k:
         facts.append(f"{rec.params.equilibrium_temp_k:,.0f} K equilibrium")
-    ly = rec.params.distance_pc * _LY_PER_PC if rec.params.distance_pc else None
-    if ly is not None and ly < 0.5:
+    # Distance 0.0 (Earth) is falsy, so test for None, and let provenance decide on its own:
+    # every measured-albedo anchor is a solar-system world, whatever distance it carries.
+    pc = rec.params.distance_pc
+    ly = pc * _LY_PER_PC if pc is not None else None
+    if rec.provenance == "measured-albedo" or (ly is not None and ly < 0.5):
         # Solar-system anchors sit a few millionths of a light-year away: "0 light-years" is wrong.
         facts.append("In our own solar system")
     elif ly:
@@ -660,11 +664,77 @@ def _write_og_cards(records: list[PlanetRecord], out: Path) -> None:
             _write_card(job)
 
 
-def _refuse_unsafe_out(out: Path) -> None:
-    """The build wipes `out` first, so `--out .` or `--out ~` would delete the repo or home."""
-    o, cwd = out.resolve(), Path.cwd().resolve()
+_REPO = _HERE.parent
+# Used only when git is unavailable (e.g. a source tarball): the directories that hold source
+# or data, any of which `rmtree` would destroy.
+_SOURCE_DIRS_FALLBACK = (
+    "web",
+    "pipeline",
+    "data",
+    "tests",
+    "tools",
+    "docs",
+    "scripts",
+    ".github",
+    ".claude",
+)
+
+
+def _tracked_paths(repo: Path) -> set[Path] | None:
+    """Every git-tracked file in `repo` plus every directory that holds one, relative to the
+    repo root (the root itself excluded). None when git cannot answer."""
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(repo), "ls-files", "-z"],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    paths: set[Path] = set()
+    for name in res.stdout.decode().split("\0"):
+        if not name:
+            continue
+        rel = Path(name)
+        paths.add(rel)
+        paths.update(p for p in rel.parents if p != Path("."))
+    return paths
+
+
+def _refuse_unsafe_out(out: Path, planets_json: Path = _DEFAULT_JSON, repo: Path = _REPO) -> None:
+    """The build wipes `out` first (`shutil.rmtree`), so the output directory must be one the
+    build is entitled to destroy. Refused: the cwd, home, the filesystem root and their
+    ancestors; the repo root and its ancestors; anything that is, contains, or sits inside a
+    tracked repo path (`--out web` would delete the templates, `--out data` the catalogue); and
+    any directory holding the planets file being built from. A gitignored `dist`-like
+    directory, or any path outside the repo, is fine."""
+    o, cwd, root = out.resolve(), Path.cwd().resolve(), repo.resolve()
+
+    def refuse(why: str) -> None:
+        raise ValueError(f"refusing to build into {o}: {why}; the build deletes its output dir")
+
     if o == cwd or o in cwd.parents or o == Path.home().resolve() or o == Path(o.anchor):
-        raise ValueError(f"refusing to build into {o}: the build deletes its output directory")
+        refuse("it is the working directory, home, the filesystem root or one of their parents")
+    if o == root or o in root.parents:
+        refuse("it contains the repository")
+    # The planets file may be a symlink into another checkout: check both where it is named
+    # and where it really lives.
+    for pj in {planets_json.absolute(), planets_json.resolve()}:
+        if o == pj or o in pj.parents:
+            refuse(f"it contains the input catalogue {pj}")
+    if root not in o.parents:
+        return
+    rel = o.relative_to(root)
+    tracked = _tracked_paths(root)
+    if tracked is None:
+        if rel.parts[0] in _SOURCE_DIRS_FALLBACK:
+            refuse(f"{rel.parts[0]}/ holds repository source or data")
+        return
+    # `rel` itself tracked (or holding tracked files), or nested inside a tracked directory.
+    hit = next((p for p in [rel, *rel.parents] if p in tracked), None)
+    if hit is not None:
+        refuse(f"{hit} is tracked repository content")
 
 
 def build(
@@ -696,7 +766,7 @@ def build(
     n_exo = sum(1 for r in records if r.provenance != "measured-albedo")
     hub = {p.path: p for p in static_pages(n_exo)}
 
-    _refuse_unsafe_out(out)
+    _refuse_unsafe_out(out, planets_json)
     if out.exists():
         shutil.rmtree(out)
     (out / "planet").mkdir(parents=True)
@@ -824,7 +894,9 @@ def build(
     )
     (out / "press.html").write_text(
         env.get_template("press.html").render(
-            meta=hub["/press"], site=site, build_id=build_id,
+            meta=hub["/press"],
+            site=site,
+            build_id=build_id,
             assets=press_assets,
             bands=ROMAN_CGI.bands,
             stats=stats,
@@ -894,7 +966,7 @@ def build(
 
     # Tour pages themselves (the walks were resolved before the gallery, which links them).
     # Their metas come back so the tours reach the sitemap alongside everything else.
-    tour_metas = _tour_pages(env, tours, out, build_id, len(records), site, hub["/tours"])
+    tour_metas = _tour_pages(env, tours, out, build_id, n_exo, site, hub["/tours"])
     tour_membership: dict[str, list[dict]] = {}
     for tour in tours:
         for stop in tour.stops:

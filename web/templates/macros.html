@@ -237,11 +237,14 @@
             x-text="view === 'full' ? fullCap : romanCap"></p>
           {% if ctx.surface_map %}
           {# Real-map mode: say what the map is and whose it is, and be explicit that only the
-             pattern is real — the colour is still the one computed from the spectrum. #}
+             pattern comes from the map — the colour is still the one computed from the spectrum.
+             Only the measured-albedo anchors carry maps, and their spectrum is a measurement:
+             the colour is computed, not modelled. #}
           <p class="viewnote map-note" x-show="heroSource === 'map'" x-cloak>
             <span class="obs-real">▦ REAL MAP</span>
             <span x-text="map.body"></span>, wrapped on the globe and rescaled so its average
-            is the colour computed from the spectrum. The pattern is real; the colour is modelled.
+            is the colour computed from the planet's measured spectrum. The pattern comes from
+            the map; the colour is computed from that measured spectrum.
             <span class="obs-sub">· <span x-text="map.credit"></span> ·
               <span x-text="map.license"></span></span>
           </p>
@@ -320,8 +323,14 @@
           {{ g('coronagraph', 'Coronagraph') }} would see it — half-lit
           ({{ g('quadrature') }}, the only geometry a coronagraph can catch; fully lit would
           hide behind the star) and through just three {{ g('bandpass', 'filters') }}.</p>
+        {% if rec.provenance == 'measured-albedo' %}
+        <p>Both are <strong>computed from this planet's real, measured spectrum, not
+          photographs</strong>; flipping between them shows how much of a planet's colour
+          survives Roman's coarse filter set.</p>
+        {% else %}
         <p>Both are <strong>modelled, not photographs</strong>; flipping between them shows how
           much of a planet's colour survives Roman's coarse filter set.</p>
+        {% endif %}
       </div></template>
       <template x-if="info === 'style'"><div>
         <p><strong>Classic</strong>: surface colour and brightness taken straight from the
@@ -964,10 +973,18 @@
       <div class="dossier-help" x-show="info === 'whatif'" x-cloak>
         <div class="assume">
           <button class="info-x" @click="info = ''" aria-label="Close">&times;</button>
+          {% if rec.provenance == 'measured-albedo' %}
+          <p>This world's colour needed no assumptions: it is computed from its
+            {{ g('measured-spectrum', 'measured spectrum') }}. For the exoplanets, nobody has
+            measured the clouds or the {{ g('metallicity') }}, and the pipeline has to assume
+            both. Here you can see what turning those same assumptions would do to a planet
+            whose real colour we know.</p>
+          {% else %}
           <p>Nobody has measured this planet's clouds or its
             {{ g('metallicity') }}. The pipeline has to assume both to produce a colour at all,
             and it says so on every page. Here you can turn those assumptions and watch what
             they were worth.</p>
+          {% endif %}
           <p>Each swatch changes <strong>exactly one</strong> assumption and re-runs the model;
             everything else, including the planet's real temperature and its star, is held
             fixed. The number under each is
